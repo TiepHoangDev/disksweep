@@ -81,7 +81,7 @@ thiếu mã hoặc đến từ trang web khác.
 
 - **Dọn thông minh**: Docker (build cache, image, container đã dừng, volume; cả Docker trong WSL), nén ổ ảo WSL, thùng rác,
   tệp tạm cũ hơn 7 ngày, cache của npm/pnpm/yarn/bun/pip/uv/HuggingFace/Go/NuGet/Gradle/cargo/Playwright/puppeteer,
-  `node_modules` của dự án không đổi hơn 30 ngày, venv Python, `target`, `.next`, `bin`/`obj` (từ 200 MB), log journald và gói apt (Linux).
+  `node_modules` và venv Python của dự án không đổi hơn 30 ngày, `target`, `.next`, `bin`/`obj` (từ 200 MB), log journald và gói apt (Linux).
 - **Cây thư mục**: bất kỳ thư mục hoặc tệp lớn nào không bị bảo vệ.
 
 ## Mức an toàn
@@ -98,7 +98,8 @@ Docker... bị làm mờ và không bao giờ bị xoá. Công cụ không đi t
 
 Lưu ý:
 
-- Nén ổ ảo WSL cần quyền admin (hiện hộp UAC) và cần `Optimize-VHD` (tính năng Hyper-V của Windows).
+- Nén ổ ảo WSL cần quyền admin (hiện hộp UAC) và cần `Mount-VHD`/`Optimize-VHD` (tính năng Hyper-V của Windows). Ổ được gắn
+  chỉ đọc trong lúc nén. Số giảm được là mức tối đa; thực tế thường ít hơn.
 - Lúc dò, công cụ có thể khởi động WSL để đọc dung lượng Docker (container tự chạy lại theo cấu hình của chúng).
 - Khi quét chậm, dung lượng có thể cao hơn thực tế vì tệp dùng chung dữ liệu (hardlink) bị tính nhiều lần.
 

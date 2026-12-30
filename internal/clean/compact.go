@@ -28,10 +28,24 @@ func encodePS(script string) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-// optimizeCmd runs Optimize-VHD with administrator rights (UAC prompt when needed).
+// optimizeScript attaches the disk read-only, runs Optimize-VHD -Mode Full and
+// detaches it, all output into logPath. Full mode scans for zero blocks only on
+// a disk mounted read-only; on a detached one it reclaims next to nothing (seen:
+// 71,7 -> 71,1 GB). Every step's error goes to the log; the disk is always
+// detached once attached.
+func optimizeScript(vhd, logPath string) string {
+	v, l := psQuote(vhd), psQuote(logPath)
+	fail := "catch { $_ | Out-String | Out-File -Append -FilePath " + l + "; "
+	return "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='Stop'; $rc = 0; " +
+		"try { Mount-VHD -Path " + v + " -ReadOnly -NoDriveLetter *>> " + l + " } " + fail + "exit 1 }; " +
+		"try { Optimize-VHD -Path " + v + " -Mode Full *>> " + l + " } " + fail + "$rc = 1 }; " +
+		"try { Dismount-VHD -Path " + v + " *>> " + l + " } " + fail + "$rc = 1 }; " +
+		"exit $rc"
+}
+
+// optimizeCmd runs optimizeScript with administrator rights (UAC prompt when needed).
 func optimizeCmd(vhd, logPath string, elevated bool) sys.Cmd {
-	script := "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='Stop'; try { Optimize-VHD -Path " + psQuote(vhd) + " -Mode Full *> " + psQuote(logPath) +
-		"; exit 0 } catch { $_ | Out-String | Out-File -Append -FilePath " + psQuote(logPath) + "; exit 1 }"
+	script := optimizeScript(vhd, logPath)
 	args := []string{"-NoProfile", "-NonInteractive", "-EncodedCommand", encodePS(script)}
 	if !elevated {
 		wrap := "$ProgressPreference='SilentlyContinue'; try { $p = Start-Process powershell -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand'," +
@@ -96,7 +110,7 @@ func (x *Executor) compact(ctx context.Context, it detect.Item) (result error) {
 	}
 
 	if err := x.step(it.ID, "fstrim", func() error {
-		return x.command(ctx, detect.WSLCmd(distro, "root", 30*time.Minute, "fstrim", "-av"))
+		return x.command(ctx, detect.FstrimCmd(distro))
 	}); err != nil {
 		return err
 	}
@@ -144,7 +158,7 @@ func (x *Executor) compact(ctx context.Context, it detect.Item) (result error) {
 	}); err != nil {
 		return err
 	}
-	if err := x.step(it.ID, "Optimize-VHD (quyền admin)", func() error {
+	if err := x.step(it.ID, "gắn chỉ đọc + Optimize-VHD (quyền admin)", func() error {
 		f, err := os.CreateTemp("", "disksweep-optimize-*.log")
 		if err != nil {
 			return err
@@ -154,7 +168,7 @@ func (x *Executor) compact(ctx context.Context, it detect.Item) (result error) {
 			return err
 		}
 		if x.DryRun {
-			rep.Block("Dry-run, lệnh sẽ chạy", "Optimize-VHD -Path "+psQuote(vhd)+" -Mode Full *> "+psQuote(logPath))
+			rep.Block("Dry-run, lệnh sẽ chạy", optimizeScript(vhd, logPath))
 			return errors.Join(errDryRun, os.Remove(logPath))
 		}
 		cmdErr := run.Run(ctx, optimizeCmd(vhd, logPath, x.Env.Elevated)).Error()

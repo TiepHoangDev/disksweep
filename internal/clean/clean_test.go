@@ -194,6 +194,28 @@ func TestCompactAlwaysRestartsAfterShutdown(t *testing.T) {
 	}
 }
 
+func TestCompactTrimsViaSbinAndMountsReadOnly(t *testing.T) {
+	env := testEnv(t)
+	fake := &fakeRunner{}
+	env.Runner = env.Report.Runner(&dfRunner{fake})
+	vhd := filepath.Join(t.TempDir(), "ext4.vhdx")
+	write(t, vhd)
+	// Fake runner only: nothing is trimmed, shut down or compacted for real.
+	s := (&Executor{Env: env, DryRun: false}).Run(context.Background(), []detect.Item{{ID: "wsl-compact@D", Title: "c",
+		Action: detect.Action{Kind: detect.ActCompact, Distro: "D", VHD: vhd}}})
+	all := strings.Join(fake.calls, "\n")
+	if s.Errors != 0 || !strings.Contains(all, "--exec sh -c") || !strings.Contains(all, "/sbin") || !strings.Contains(all, "powershell") {
+		t.Fatal(s.Errors, all)
+	}
+	script := optimizeScript(`C:\d\ext4.vhdx`, `C:\t\o.log`)
+	mount := strings.Index(script, "Mount-VHD -Path 'C:\\d\\ext4.vhdx' -ReadOnly")
+	opt := strings.Index(script, "Optimize-VHD -Path 'C:\\d\\ext4.vhdx' -Mode Full")
+	dis := strings.Index(script, "Dismount-VHD")
+	if mount < 0 || opt < mount || dis < opt {
+		t.Fatal("Optimize-VHD must run between a read-only mount and the dismount:", script)
+	}
+}
+
 type dfRunner struct{ *fakeRunner }
 
 func (d *dfRunner) Run(ctx context.Context, c sys.Cmd) sys.Result {

@@ -47,36 +47,57 @@ func holds(dir string, paths []string) bool {
 	return false
 }
 
-func patternOf(n *scan.Node, now time.Time) (label, note string) {
+// pattern is a rebuildable folder kind found by its name and surroundings.
+type pattern struct {
+	label, note string
+	// active: the project around it changed within staleAfter, so it is
+	// probably still used; listed only in the tree, never proposed.
+	active bool
+	// cache: a download cache; a .git inside is a fetched checkout, not source.
+	cache bool
+}
+
+// projectNote describes the project around a node_modules/venv by its last change.
+func projectNote(parent *scan.Node, now time.Time, rebuild string) (note string, active bool) {
+	if now.Sub(parent.Newest) > staleAfter {
+		return "dự án không đổi hơn 30 ngày; " + rebuild, false
+	}
+	return "dự án mới đổi trong 30 ngày qua, có thể đang dùng; " + rebuild, true
+}
+
+func patternOf(n *scan.Node, now time.Time) pattern {
 	name := strings.ToLower(n.Name)
 	parent := n.Parent
-	// pyvenv.cfg proves a venv; names like .venv-ft are common too.
+	// pyvenv.cfg proves a venv; names like .venv-ft are common too. The project's
+	// last change includes the venv itself: a recent pip install also means in use.
 	if (strings.HasPrefix(name, ".venv") || strings.HasPrefix(name, "venv")) && n.Flags&scan.HasPyvenv != 0 {
-		return "Python venv", "tạo lại môi trường khi cần"
+		note, active := projectNote(parent, now, "tạo lại môi trường khi cần")
+		return pattern{label: "Python venv", note: note, active: active}
 	}
 	switch name {
 	case "node_modules":
-		if parent.Flags&scan.HasPackageJSON != 0 && now.Sub(parent.Newest) > staleAfter {
-			return "node_modules", "dự án không đổi hơn 30 ngày; cài lại bằng npm/pnpm"
+		if parent.Flags&scan.HasPackageJSON != 0 {
+			note, active := projectNote(parent, now, "cài lại bằng npm/pnpm")
+			return pattern{label: "node_modules", note: note, active: active}
 		}
 	case "hf-cache", "huggingface", "uv-cache", "pip-cache":
-		return "cache " + name, "tải lại được"
+		return pattern{label: "cache " + name, note: "tải lại được", cache: true}
 	case "hf":
 		if n.Flags&scan.HasHub != 0 {
-			return "cache HuggingFace", "tải lại được"
+			return pattern{label: "cache HuggingFace", note: "tải lại được", cache: true}
 		}
 	case "target":
 		if parent.Flags&scan.HasCargo != 0 {
-			return "Rust target", "build lại được"
+			return pattern{label: "Rust target", note: "build lại được"}
 		}
 	case ".next":
-		return "Next.js .next", "build lại được"
+		return pattern{label: "Next.js .next", note: "build lại được"}
 	case "bin", "obj":
 		if parent.Flags&scan.HasCsproj != 0 {
-			return ".NET " + name, "build lại được"
+			return pattern{label: ".NET " + name, note: "build lại được"}
 		}
 	}
-	return "", ""
+	return pattern{}
 }
 
 // matched folders are never searched further for other patterns.
@@ -100,15 +121,16 @@ func Patterns(roots []*scan.Node, claimed []string, p *protect.Protector, now ti
 			}
 			// A folder that holds another candidate is not listed again as a whole:
 			// that candidate may keep files (HuggingFace token) this one would delete.
-			if label, note := patternOf(n, now); label != "" && !v.Protected() && !holds(path, claimed) {
+			pt := patternOf(n, now)
+			if pt.label != "" && !pt.active && !v.Protected() && !holds(path, claimed) {
 				it := FolderItem(n, p)
-				it.Section, it.Safety, it.Title, it.Note = Smart, Redownload, label+": "+path, note
-				flagNotes(&it, n)
+				it.Section, it.Safety, it.Title, it.Note = Smart, Redownload, pt.label+": "+path, pt.note
+				flagNotes(&it, n, pt.cache)
 				out = append(out, it)
 				return
 			}
-			if isPatternName(n) {
-				return // only the top-most node_modules counts
+			if pt.active || isPatternName(n) {
+				return // only the top-most node_modules counts; an active one is kept whole
 			}
 		}
 		for _, c := range n.Children {
@@ -129,9 +151,11 @@ func join(dir, name string) string {
 	return strings.TrimRight(dir, `/\`) + sep + name
 }
 
-func flagNotes(it *Item, n *scan.Node) {
+// flagNotes marks what deleting n would also lose. In a cache (cache) a .git is
+// a downloaded checkout (uv keeps git dependencies so), fetched again on demand.
+func flagNotes(it *Item, n *scan.Node, cache bool) {
 	add := func(s string) { it.Note = strings.TrimPrefix(it.Note+"; "+s, "; ") }
-	if n.Flags&scan.HasGit != 0 {
+	if n.Flags&scan.HasGit != 0 && !cache {
 		it.Safety = DataLoss
 		add("chứa .git (mã nguồn)")
 	}
@@ -147,7 +171,7 @@ func FolderItem(n *scan.Node, p *protect.Protector) Item {
 	path := n.Path()
 	it := Item{ID: "dir:" + path, Title: path, Section: Big, Paths: []string{path}, Size: n.Size, Safety: DataLoss,
 		Order: OrderFiles, Action: Action{Kind: ActDelete}}
-	flagNotes(&it, n)
+	flagNotes(&it, n, false)
 	if n.Flags&scan.Virtual != 0 {
 		it.Protected, it.Note = virtualReason, virtualReason
 	} else if v := p.Check(path); v.Protected() {
@@ -183,7 +207,7 @@ func FileItem(path string, size int64, p *protect.Protector) Item {
 
 // TreeLabel describes a folder shown in the tree: how safe deleting it is, why,
 // and why it may not be deleted. known are the current candidates by path.
-func TreeLabel(n *scan.Node, path string, known map[string]Item, p *protect.Protector) (safety Safety, note, protected string) {
+func TreeLabel(n *scan.Node, path string, known map[string]Item, p *protect.Protector, now time.Time) (safety Safety, note, protected string) {
 	safety = DataLoss
 	if n.Flags&scan.Virtual != 0 {
 		return safety, "", virtualReason
@@ -195,15 +219,16 @@ func TreeLabel(n *scan.Node, path string, known map[string]Item, p *protect.Prot
 		return it.Safety, it.Note, it.Protected
 	}
 	if n.Parent != nil {
-		// Far future: in the tree even a fresh node_modules is labelled.
-		if label, why := patternOf(n, time.Now().AddDate(100, 0, 0)); label != "" && !holds(path, keys(known)) {
-			it := Item{Safety: Redownload, Note: label + "; " + why}
-			flagNotes(&it, n)
+		// In the tree even an active node_modules/venv is labelled, with the
+		// project's real state so the note never claims it is stale.
+		if pt := patternOf(n, now); pt.label != "" && !holds(path, keys(known)) {
+			it := Item{Safety: Redownload, Note: pt.label + "; " + pt.note}
+			flagNotes(&it, n, pt.cache)
 			return it.Safety, it.Note, ""
 		}
 	}
 	it := Item{Safety: DataLoss}
-	flagNotes(&it, n)
+	flagNotes(&it, n, false)
 	return it.Safety, it.Note, ""
 }
 

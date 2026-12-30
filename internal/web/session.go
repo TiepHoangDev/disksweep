@@ -311,7 +311,7 @@ func (s *session) locate(path string) (*scan.Node, *root) {
 }
 
 func (s *session) dirRow(n *scan.Node, path, name string, parent int64, known map[string]detect.Item) row {
-	safety, note, protected := detect.TreeLabel(n, path, known, s.cfg.Env.Protect)
+	safety, note, protected := detect.TreeLabel(n, path, known, s.cfg.Env.Protect, time.Now())
 	return row{Type: "dir", ID: "dir:" + path, Name: name, Path: path, Size: n.Size, Percent: percent(n.Size, parent), Files: n.Files,
 		Modified: n.Newest.Unix(), Safety: safety.String(), Note: note, Protected: protected,
 		Expand: len(n.Children) > 0 || n.Files > 0}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -64,14 +65,65 @@ func TestPatterns(t *testing.T) {
 	add(root, "hf-cache", scan.HasGit, now)
 	add(add(root, "rs", scan.HasCargo, now), "target", 0, now)
 	add(add(root, "norust", 0, now), "target", 0, now)
+	// A venv follows its project like node_modules: edited last week -> kept.
+	add(add(root, "freshpy", 0, now.Add(-7*24*time.Hour)), ".venv", scan.HasPyvenv, old)
+	add(add(root, "oldpy", 0, old), "venv", scan.HasPyvenv, old)
+	add(root, ".next", scan.HasGit, now)
 
 	got := map[string]Safety{}
 	p := &protect.Protector{OS: runtime.GOOS}
 	for _, it := range Patterns([]*scan.Node{root}, nil, p, now) {
 		got[filepath.ToSlash(it.ID[len("dir:")+len(root.Name)+1:])] = it.Safety
 	}
-	if len(got) != 4 || got[".venv"] != Redownload || got["hf-cache"] != DataLoss {
+	// A cache's .git is a downloaded checkout (uv): no data loss. Elsewhere it is source.
+	if len(got) != 6 || got[".venv"] != Redownload || got["oldpy/venv"] != Redownload ||
+		got["hf-cache"] != Redownload || got[".next"] != DataLoss {
 		t.Fatal(got)
+	}
+}
+
+func TestCacheWithGitIsNotDataLoss(t *testing.T) {
+	root := &scan.Node{Name: t.TempDir(), Size: 300 << 20}
+	n := &scan.Node{Name: "uv-cache", Parent: root, Size: 300 << 20, Flags: scan.HasGit}
+	root.Children = []*scan.Node{n}
+	it := Patterns([]*scan.Node{root}, nil, &protect.Protector{OS: runtime.GOOS}, time.Now())
+	if len(it) != 1 || it[0].Safety != Redownload || strings.Contains(it[0].Note, ".git") {
+		t.Fatalf("%+v", it)
+	}
+}
+
+func TestTreeLabelUsesRealProjectAge(t *testing.T) {
+	now := time.Now()
+	p := &protect.Protector{OS: runtime.GOOS}
+	root := &scan.Node{Name: t.TempDir()}
+	label := func(project time.Time, name string, flags scan.Flags) (Safety, string) {
+		proj := &scan.Node{Name: "p", Parent: root, Flags: scan.HasPackageJSON, Newest: project}
+		n := &scan.Node{Name: name, Parent: proj, Flags: flags}
+		s, note, _ := TreeLabel(n, filepath.Join(root.Name, "p", name), nil, p, now)
+		return s, note
+	}
+	s, note := label(now.Add(-2*24*time.Hour), "node_modules", 0)
+	if s != Redownload || strings.Contains(note, "không đổi hơn 30 ngày") || !strings.Contains(note, "mới đổi") {
+		t.Errorf("fresh project: %v %q", s, note)
+	}
+	if _, note = label(now.Add(-60*24*time.Hour), "node_modules", 0); !strings.Contains(note, "không đổi hơn 30 ngày") {
+		t.Errorf("stale project: %q", note)
+	}
+	if s, note = label(now, "uv-cache", scan.HasGit); s != Redownload || strings.Contains(note, ".git") {
+		t.Errorf("cache with .git: %v %q", s, note)
+	}
+	if s, _ = label(now, "src", scan.HasGit); s != DataLoss {
+		t.Errorf("plain folder with .git: %v", s)
+	}
+}
+
+func TestCompactNoteIsAnUpperBound(t *testing.T) {
+	note := CompactNote(71<<30, 57<<30)
+	if !strings.Contains(note, "tối đa") || !strings.Contains(note, "ít hơn") {
+		t.Error(note)
+	}
+	if c := FstrimCmd("Debian"); !strings.Contains(c.String(), "/sbin") || c.Args[len(c.Args)-3] != "sh" {
+		t.Error("fstrim must be found in /sbin:", c.String())
 	}
 }
 
