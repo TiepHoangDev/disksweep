@@ -1,8 +1,9 @@
-:root { --line: #d9dde3; --muted: #67707d; --blue: #1a73d9; --red: #c62828; --bg: #f4f6f8; }
+:root { --line: #d9dde3; --muted: #67707d; --blue: #0078d4; --red: #c62828; --amber: #e3a008; --amber-text: #8a6100;
+  --bg: #f4f6f8; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; font: 14px/1.4 "Segoe UI", system-ui, sans-serif; background: var(--bg); color: #1d232b; padding-bottom: 64px; }
-header, footer, nav { display: flex; align-items: center; gap: 10px; padding: 8px 16px; }
+header, footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px; }
 header { background: #fff; border-bottom: 1px solid var(--line); }
 h1 { font-size: 18px; margin: 0 8px 0 0; }
 h2 { font-size: 16px; margin: 0 0 12px; }
@@ -21,17 +22,29 @@ button.danger { background: var(--red); border-color: var(--red); color: #fff; }
 .card .title { display: flex; align-items: center; gap: 8px; font-weight: 600; word-break: break-all; }
 .meter { height: 10px; background: #e6e9ed; border-radius: 3px; overflow: hidden; margin: 6px 0; }
 .meter i { display: block; height: 100%; background: var(--blue); }
-.meter.full i { background: var(--red); }
+/* Drive meters by free share, tree shares by size of the parent: yellow/red warn. */
+.meter.good i { background: var(--blue); }
+.meter.warn i, .pct.warn .meter i { background: var(--amber); }
+.meter.bad i, .pct.bad .meter i { background: var(--red); }
+.free.warn, .pct.warn { color: var(--amber-text); }
+.free.bad, .pct.bad { color: var(--red); }
+.pct.bad { font-weight: 600; }
 svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-nav { gap: 4px; padding-bottom: 0; }
-.tab { border-radius: 8px 8px 0 0; border-bottom: none; }
-.tab.active { background: #fff; border-color: var(--blue); font-weight: 600; }
-main { background: #fff; border-top: 1px solid var(--line); padding: 4px 16px 16px; min-height: 300px; }
-.row { display: grid; grid-template-columns: 24px minmax(220px, 1fr) 90px 150px 80px 90px minmax(160px, 320px);
+.tools { display: flex; align-items: center; gap: 20px; padding: 8px 0 4px; }
+.switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; }
+.switch input { appearance: none; width: 34px; height: 18px; border-radius: 9px; background: #c3c9d1; position: relative;
+  margin: 0; cursor: pointer; transition: background .15s; }
+.switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; transition: left .15s; }
+.switch input:checked { background: var(--blue); }
+.switch input:checked::after { left: 18px; }
+main { margin-top: 8px; background: #fff; border-top: 1px solid var(--line); padding: 4px 16px 16px; min-height: 300px; }
+.row { display: grid; grid-template-columns: 24px minmax(240px, 680px) 90px 150px 80px 90px minmax(160px, 1fr);
   gap: 8px; align-items: center; height: 26px; border-bottom: 1px solid #eef0f3; white-space: nowrap; }
 .row > * { overflow: hidden; text-overflow: ellipsis; }
 .row.head { font-weight: 600; color: var(--muted); font-size: 12px; }
 #tree:focus { outline: none; }
+#tree .row.cleanable .name { color: var(--blue); font-weight: 500; }
 #tree .row:hover { background: #f0f6fd; }
 #tree .row.focus { background: #e1eefc; }
 #tree:focus .row.focus { box-shadow: inset 0 0 0 1px var(--blue); }
@@ -51,6 +64,9 @@ main { background: #fff; border-top: 1px solid var(--line); padding: 4px 16px 16
 .item .body { flex: 1; min-width: 0; word-break: break-all; }
 .item .num { width: 100px; flex: none; }
 .item .label { width: 110px; flex: none; }
+.mark { display: inline-flex; margin-left: 4px; }
+.mark svg { width: 14px; height: 14px; }
+#modalBody a { color: var(--blue); }
 footer { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; border-top: 1px solid var(--line); padding: 12px 16px; }
 #picked { font-weight: 600; }
 .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); display: flex; align-items: center; justify-content: center; }

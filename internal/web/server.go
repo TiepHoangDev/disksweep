@@ -219,6 +219,11 @@ func (sv *Server) Handler() http.Handler {
 	api("POST /api/rescan", func(http.ResponseWriter, *http.Request) (any, error) {
 		return ok, sv.s.rescan()
 	})
+	// The page shows this in a sandboxed iframe after a run: a plain link cannot carry the token header.
+	api("GET /api/report", func(http.ResponseWriter, *http.Request) (any, error) {
+		rep := sv.cfg.Env.Report
+		return map[string]string{"html": rep.HTML(), "path": rep.HTMLPath(), "md": rep.Path()}, nil
+	})
 	api("POST /api/open-report", func(http.ResponseWriter, *http.Request) (any, error) {
 		return ok, openTarget(sv, filepath.Dir(sv.cfg.Env.Report.Path()))
 	})
@@ -274,7 +279,8 @@ func (sv *Server) guard(next http.Handler) http.Handler {
 			return
 		}
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+		// The report preview (iframe srcdoc) inherits this policy: only its own style block is allowed inline.
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' "+report.StyleHash()+"; img-src 'self' data:; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")

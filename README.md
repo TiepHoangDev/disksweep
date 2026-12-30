@@ -57,11 +57,15 @@ Số liệu khác cách duyệt thư mục:
 Chạy `disksweep` (hoặc bấm đúp tệp chạy): công cụ mở một máy chủ chỉ nghe trên `127.0.0.1`, in địa chỉ có kèm mã và mở trình
 duyệt. Giữ cửa sổ dòng lệnh đang mở; đóng bằng nút **Thoát** hoặc `ctrl+c`.
 
-- Mỗi ổ có một thẻ: đã dùng, còn trống, tiến độ quét.
+- Mỗi ổ có một thẻ: còn trống / tổng (thanh xanh Windows, vàng khi đã dùng từ 80%, đỏ từ 90%), tiến độ khi đang quét.
 - **Cây thư mục**: thư mục xếp theo dung lượng, tick được bất kỳ thư mục nào và tệp từ 50 MB (tệp nhỏ hơn gộp thành
   "N tệp khác"). Ổ nào quét xong thì duyệt và tick được ngay. Phím: `↑↓` di chuyển, `→` mở, `←` thu, phím cách tick.
-- **Dọn thông minh**: danh sách công cụ tự tìm ra, hiện dần khi từng phần dò xong.
-- Bấm **Xoá đã chọn** để xem lại danh sách, xác nhận, theo dõi từng bước và nhận đường dẫn báo cáo.
+  Cột "% thư mục cha" vàng từ 80%, đỏ từ 90%; dòng ổ đĩa hiện % đã dùng của ổ. Thư mục có trong Dọn thông minh có
+  tên màu xanh và biểu tượng chổi.
+- Công tắc **Chỉ hiện Dọn thông minh**: cây vẫn bắt đầu từ các ổ nhưng chỉ còn các mục công cụ tự tìm ra (hiện dần khi
+  từng phần dò xong) và thư mục cha của chúng. Mỗi thư mục cha ghi tổng dung lượng, số mục, và có ô tick mọi mục bên
+  dưới. Mục chạy bằng lệnh (Docker, nén ổ WSL, thùng rác...) nằm ở nhóm "Dọn bằng lệnh" trên cùng.
+- Bấm **Xoá đã chọn** để xem lại danh sách, xác nhận, theo dõi từng bước; xong thì bấm đường dẫn báo cáo trong hộp kết quả để mở nó ở thẻ mới.
 
 Trên máy Linux từ xa (qua SSH):
 
@@ -100,7 +104,7 @@ Lưu ý:
 
 ## Báo cáo và gửi cho AI
 
-Mỗi lần chạy ghi `disksweep-reports/<ngày-giờ>.md` và `.jsonl` cạnh tệp chạy (không ghi được thì vào thư mục tạm); đường dẫn
+Mỗi lần chạy ghi `disksweep-reports/<ngày-giờ>.html` (để đọc), `.md` (cùng nội dung, để gửi AI) và `.jsonl` cạnh tệp chạy (không ghi được thì vào thư mục tạm); đường dẫn
 được in khi thoát. Gặp lỗi: gửi tệp `.md` cho AI (kèm `.jsonl`, và `.crash.txt` nếu có). Báo cáo chứa đường dẫn trên máy bạn,
 xem lại trước khi gửi ra ngoài.
 

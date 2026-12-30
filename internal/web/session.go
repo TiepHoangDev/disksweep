@@ -208,7 +208,7 @@ type state struct {
 
 func (s *session) state() state {
 	st := state{ScanID: s.scanID, Scanning: s.scanning, Executing: s.busy, DryRun: s.cfg.DryRun, NoScan: s.cfg.Opts.NoScan,
-		Elevated: s.cfg.Env.Elevated, Slow: s.cfg.Elevate != nil, Report: s.cfg.Env.Report.Path()}
+		Elevated: s.cfg.Env.Elevated, Slow: s.cfg.Elevate != nil, Report: s.cfg.Env.Report.HTMLPath()}
 	for _, r := range s.roots {
 		d := driveState{Root: r.path, Files: r.progress.Files.Load(), Bytes: r.progress.Bytes.Load(), Done: r.done,
 			Scanned: r.tree != nil, Error: r.err}
@@ -523,6 +523,7 @@ type execEvent struct {
 	Count   int                 `json:"failedCount,omitempty"`
 	Errors  int                 `json:"errors,omitempty"`
 	Report  string              `json:"report,omitempty"`
+	HTML    string              `json:"reportHtml,omitempty"`
 }
 
 // execute validates the request and runs it in the background.
@@ -558,7 +559,7 @@ func (s *session) log(e execEvent) {
 func (s *session) run(items []detect.Item, dry bool) {
 	env := s.cfg.Env
 	defer s.wg.Done()
-	done := execEvent{Type: "done", DryRun: dry, Report: env.Report.Path()}
+	done := execEvent{Type: "done", DryRun: dry, Report: env.Report.Path(), HTML: env.Report.HTMLPath()}
 	defer func() {
 		if v := recover(); v != nil {
 			env.Report.Panic("thực hiện", v, debug.Stack())

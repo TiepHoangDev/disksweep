@@ -3,7 +3,6 @@ package report
 
 import (
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -76,6 +75,7 @@ type Report struct {
 	meta      Meta
 	start     time.Time
 	mdPath    string
+	htmlPath  string
 	crashPath string
 	jsonl     *os.File
 	log       *slog.Logger
@@ -92,7 +92,7 @@ type Report struct {
 	free      map[string]*space
 }
 
-// New creates <dir>/<timestamp>.md and .jsonl.
+// New creates <dir>/<timestamp>.md, .html and .jsonl.
 func New(dir string, meta Meta) (*Report, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("tạo thư mục báo cáo %s: %w", dir, err)
@@ -114,8 +114,9 @@ func New(dir string, meta Meta) (*Report, error) {
 	}
 	r := &Report{
 		meta: meta, start: now, jsonl: f, mdPath: filepath.Join(dir, name+".md"),
-		log:  slog.New(slog.NewJSONHandler(f, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		free: map[string]*space{},
+		htmlPath: filepath.Join(dir, name+".html"),
+		log:      slog.New(slog.NewJSONHandler(f, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		free:     map[string]*space{},
 	}
 	// A crash that recover() cannot catch still leaves its stack on disk.
 	crash, err := os.Create(filepath.Join(dir, name+".crash.txt"))
@@ -133,8 +134,20 @@ func New(dir string, meta Meta) (*Report, error) {
 	return r, r.Flush()
 }
 
-// Path of the markdown report.
+// Path of the markdown report (the file to send to an AI).
 func (r *Report) Path() string { return r.mdPath }
+
+// HTMLPath of the same report for the user to read.
+func (r *Report) HTMLPath() string { return r.htmlPath }
+
+// HTML renders the current report as a standalone page, for the preview in the web UI.
+func (r *Report) HTML() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var d htmlDoc
+	r.render(&d)
+	return d.String()
+}
 
 // SetRoots records the scanned roots.
 func (r *Report) SetRoots(roots []string) {
@@ -350,136 +363,19 @@ func (r *Report) Close() error {
 	return err
 }
 
-// Flush (re)writes the markdown file.
+// Flush (re)writes the markdown and HTML files.
 func (r *Report) Flush() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var b strings.Builder
-	r.render(&b)
-	if err := os.WriteFile(r.mdPath, []byte(b.String()), 0o644); err != nil {
+	var md mdDoc
+	r.render(&md)
+	if err := os.WriteFile(r.mdPath, []byte(md.b.String()), 0o644); err != nil {
 		return fmt.Errorf("ghi báo cáo %s: %w", r.mdPath, err)
 	}
+	var h htmlDoc
+	r.render(&h)
+	if err := os.WriteFile(r.htmlPath, []byte(h.String()), 0o644); err != nil {
+		return fmt.Errorf("ghi báo cáo %s: %w", r.htmlPath, err)
+	}
 	return nil
-}
-
-func tail(s string, n int) string {
-	lines := strings.Split(strings.TrimRight(s, "\r\n"), "\n")
-	if len(lines) > n {
-		lines = append([]string{fmt.Sprintf("... (bỏ %d dòng đầu)", len(lines)-n)}, lines[len(lines)-n:]...)
-	}
-	return strings.Join(lines, "\n")
-}
-
-func fence(w io.Writer, text string) {
-	fmt.Fprintf(w, "~~~~text\n%s\n~~~~\n", strings.ReplaceAll(text, "\r", ""))
-}
-
-func cell(s string) string {
-	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r", ""), "\n", "<br>")
-	return strings.ReplaceAll(s, "|", `\|`)
-}
-
-func human(n int64) string {
-	if n < 0 {
-		return "?"
-	}
-	return sys.HumanSize(n)
-}
-
-func (r *Report) render(w io.Writer) {
-	p := func(format string, a ...any) { fmt.Fprintf(w, format+"\n", a...) }
-	p("Gửi file này cho AI để chẩn đoán lỗi")
-	p("\n# Báo cáo disksweep %s\n", r.start.Format("2006-01-02 15:04:05"))
-	p("## Tổng quan")
-	p("- Phiên bản: %s (commit %s), Go %s", r.meta.Version, r.meta.Commit, runtime.Version())
-	p("- Hệ điều hành: %s, %s/%s", sys.OSVersion(), runtime.GOOS, runtime.GOARCH)
-	p("- Quyền admin/root: %v", sys.IsElevated())
-	p("- Tham số: %q", r.meta.Args)
-	p("- Gốc quét: %q", r.meta.Roots)
-	p("- Tổng thời gian: %s", time.Since(r.start).Round(time.Millisecond))
-	p("- Số lỗi: %d, cảnh báo: %d, đường dẫn xoá lỗi: %d, bỏ qua: %d", len(r.errors), len(r.warnings), len(r.failures), len(r.skipped))
-	p("- Log chi tiết (JSON): %s", filepath.Base(r.jsonl.Name()))
-	p("- Nếu chương trình chết đột ngột, gửi kèm tệp %s", filepath.Base(r.crashPath))
-	p("\n### Dung lượng trống\n\n| Ổ | Trước | Sau | Giải phóng |\n|---|---|---|---|")
-	for _, d := range r.drives {
-		s := r.free[d]
-		freed := "?"
-		if s.before >= 0 && s.after >= 0 {
-			freed = sys.HumanSize(s.after - s.before)
-		}
-		p("| %s | %s | %s | %s |", d, human(s.before), human(s.after), freed)
-	}
-	if len(r.errors) > 0 {
-		p("\n## Lỗi (nguyên văn)")
-		fence(w, strings.Join(r.errors, "\n"))
-	}
-	if len(r.warnings) > 0 {
-		p("\n## Cảnh báo")
-		fence(w, strings.Join(r.warnings, "\n"))
-	}
-	p("\n## Quét")
-	if s := r.scan; s == nil {
-		p("Không quét thư mục.")
-	} else {
-		p("- Thời gian: %s, số tệp: %d, dung lượng: %s", s.Duration.Round(time.Millisecond), s.Files, sys.HumanSize(s.Bytes))
-		for _, x := range s.Roots {
-			how := x.Scanner
-			if x.Why != "" {
-				how += " (không dùng MFT: " + x.Why + ")"
-			}
-			p("  - %s: %s, %d tệp, %s, cách quét: %s", x.Root, x.Duration.Round(time.Millisecond), x.Files, sys.HumanSize(x.Bytes), how)
-		}
-		p("- Bỏ qua link/junction: %d, điểm mount khác: %d", s.Links, s.Mounts)
-		p("- Bị từ chối quyền: %d, lỗi đọc khác: %d", s.PermDenied, s.OtherErrors)
-		if len(s.PermSamples)+len(s.OtherSamples) > 0 {
-			fence(w, strings.Join(append(append([]string{}, s.PermSamples...), s.OtherSamples...), "\n"))
-		}
-	}
-	p("\n### Bộ dò\n\n| Bộ dò | Thời gian | Số mục | Lỗi |\n|---|---|---|---|")
-	for _, d := range r.dets {
-		p("| %s | %s | %d | %s |", d.name, d.dur.Round(time.Millisecond), d.items, cell(d.err))
-	}
-	p("\n## Các bước\n\n| Bước | Bắt đầu | Thời gian | Kết quả | Lỗi |\n|---|---|---|---|---|")
-	for _, s := range r.steps {
-		p("| %s | %s | %s | %s | %s |", cell(s.name), s.start.Format("15:04:05"), s.dur.Round(time.Millisecond), s.outcome, cell(s.err))
-	}
-	if len(r.failures) > 0 {
-		p("\n## Không xoá được\n\n| Bước | Đường dẫn | Lỗi |\n|---|---|---|")
-		for i, f := range r.failures {
-			if i == 500 {
-				p("\n... còn %d dòng, xem tệp .jsonl", len(r.failures)-i)
-				break
-			}
-			p("| %s | %s | %s |", cell(f.step), cell(f.path), cell(f.err))
-		}
-	}
-	if len(r.skipped) > 0 {
-		p("\n## Bỏ qua (đang được dùng)")
-		for i, f := range r.skipped {
-			if i == 50 {
-				p("- ... còn %d mục, xem tệp .jsonl", len(r.skipped)-i)
-				break
-			}
-			p("- %s: %s", f.path, f.err)
-		}
-	}
-	p("\n## Lệnh đã chạy")
-	for _, c := range r.commands {
-		p("\n### `%s`\nexit %d, %s", c.Cmd, c.ExitCode, c.Duration.Round(time.Millisecond))
-		if c.Err != nil {
-			p("lỗi: %s", c.Err)
-		}
-		if strings.TrimSpace(c.Stdout) != "" {
-			p("stdout:")
-			fence(w, tail(c.Stdout, 50))
-		}
-		if strings.TrimSpace(c.Stderr) != "" {
-			p("stderr:")
-			fence(w, tail(c.Stderr, 50))
-		}
-	}
-	for _, blk := range r.blocks {
-		p("\n## %s", blk[0])
-		fence(w, blk[1])
-	}
 }

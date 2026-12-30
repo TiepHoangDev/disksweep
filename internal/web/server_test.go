@@ -110,6 +110,12 @@ func TestRejectsForeignRequests(t *testing.T) {
 		if w := do(sv, "POST", "/api/execute", `{"ids":["dir:x"]}`, mod); w.Code != 403 {
 			t.Error(name, "execute", w.Code)
 		}
+		if w := do(sv, "GET", "/api/report", "", mod); w.Code != 403 {
+			t.Error(name, "report", w.Code)
+		}
+	}
+	if w := do(sv, "GET", "/api/report", "", nil); w.Code != 200 || !strings.Contains(w.Body.String(), `"html":"\u003c!doctype html\u003e`) {
+		t.Error("report", w.Code, w.Body.String()[:min(200, w.Body.Len())])
 	}
 	if w := do(sv, "GET", "/", "", func(r *http.Request) { r.Host = "evil.example" }); w.Code != 403 {
 		t.Error("static with foreign host", w.Code)
