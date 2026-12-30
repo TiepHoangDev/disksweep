@@ -145,6 +145,8 @@ func (p *Protector) match(target string) Verdict {
 		case first == "windows", strings.HasPrefix(first, "program files"), first == "programdata",
 			first == "system volume information", first == "recovery":
 			return Verdict{Subtree, "thư mục hệ thống Windows"}
+		case strings.HasPrefix(s, "c:") && (first == "boot" || first == "efi" || first == "bootmgr" || first == "bootnxt"):
+			return Verdict{Subtree, "tệp khởi động Windows"}
 		case first == "$recycle.bin":
 			return Verdict{Subtree, `thùng rác: dùng mục "Thùng rác"`}
 		}

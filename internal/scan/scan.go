@@ -29,6 +29,8 @@ const (
 	HasPyvenv
 	HasPackageJSON
 	HasHub
+	// Virtual marks a row that stands for no folder on disk.
+	Virtual
 	propagated = HasGit | HasVHDX
 )
 
@@ -184,7 +186,7 @@ func (w *Walker) ScanWith(ctx context.Context, root string, p *Progress) (*Node,
 	n := &Node{Name: root, Newest: fi.ModTime()}
 	wk.dir(n, root, nil)
 	wk.wg.Wait()
-	aggregate(n)
+	Aggregate(n)
 	return n, ctx.Err()
 }
 
@@ -228,14 +230,8 @@ func (wk *walk) dir(n *Node, path string, top *Top) {
 		if name != "node_modules" && info.ModTime().After(n.Newest) {
 			n.Newest = info.ModTime()
 		}
-		lower := strings.ToLower(name)
-		if lower == ".git" {
-			n.Flags |= HasGit
-		}
+		n.Flags |= EntryFlags(name, info.IsDir())
 		if info.IsDir() {
-			if lower == "hub" {
-				n.Flags |= HasHub
-			}
 			if runtime.GOOS == "linux" && skipLinux(full) {
 				w.Stats.SkippedMounts.Add(1)
 				continue
@@ -252,18 +248,6 @@ func (wk *walk) dir(n *Node, path string, top *Top) {
 			}
 			wk.spawn(c, full, t)
 			continue
-		}
-		switch {
-		case lower == "cargo.toml":
-			n.Flags |= HasCargo
-		case lower == "pyvenv.cfg":
-			n.Flags |= HasPyvenv
-		case lower == "package.json":
-			n.Flags |= HasPackageJSON
-		case strings.HasSuffix(lower, ".csproj"):
-			n.Flags |= HasCsproj
-		case strings.HasSuffix(lower, ".vhdx"):
-			n.Flags |= HasVHDX
 		}
 		s := sys.AllocatedSize(full, info)
 		if s >= BigFile {
@@ -317,9 +301,36 @@ func (wk *walk) spawn(c *Node, path string, top *Top) {
 	}
 }
 
-func aggregate(n *Node) {
+// EntryFlags is what an entry of that name says about the folder holding it.
+func EntryFlags(name string, isDir bool) Flags {
+	if strings.EqualFold(name, ".git") {
+		return HasGit
+	}
+	if isDir {
+		if strings.EqualFold(name, "hub") {
+			return HasHub
+		}
+		return 0
+	}
+	switch lower := strings.ToLower(name); {
+	case lower == "cargo.toml":
+		return HasCargo
+	case lower == "pyvenv.cfg":
+		return HasPyvenv
+	case lower == "package.json":
+		return HasPackageJSON
+	case strings.HasSuffix(lower, ".csproj"):
+		return HasCsproj
+	case strings.HasSuffix(lower, ".vhdx"):
+		return HasVHDX
+	}
+	return 0
+}
+
+// Aggregate adds every folder's children to it, once, bottom up.
+func Aggregate(n *Node) {
 	for _, c := range n.Children {
-		aggregate(c)
+		Aggregate(c)
 		n.Size += c.Size
 		n.Files += c.Files
 		n.Flags |= c.Flags & propagated

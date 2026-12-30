@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"disksweep/internal/mft"
 	"disksweep/internal/report"
 	"disksweep/internal/scan"
 )
@@ -89,16 +90,25 @@ func (e *Env) Assemble(detected []Item, trees []*scan.Node, o Options, logDrops 
 	return smart, big
 }
 
-// RootScan is the result of walking one root.
+// RootScan is the result of scanning one root.
 type RootScan struct {
 	Root     string
 	Tree     *scan.Node
 	Duration time.Duration
 	Err      error
+	Scanner  string // "mft" or "walker"
+	Why      string // why the fast scanner was not used
 }
 
-// ScanRoots walks all roots at once over one worker pool. progress (nil, or one
-// per root) is updated live; onDone (may be nil) is called as each root finishes.
+// Scanner names.
+const (
+	ScannerMFT    = "mft"
+	ScannerWalker = "walker"
+)
+
+// ScanRoots scans all roots at once, from the MFT where e.MFT allows it and by
+// walking the folders otherwise. progress (nil, or one per root) is updated
+// live; onDone (may be nil) is called as each root finishes.
 func (e *Env) ScanRoots(ctx context.Context, roots []string, progress []*scan.Progress, onDone func(int, RootScan)) []RootScan {
 	start := time.Now()
 	done := e.Report.Step("quét thư mục")
@@ -118,13 +128,29 @@ func (e *Env) ScanRoots(ctx context.Context, roots []string, progress []*scan.Pr
 			defer wg.Done()
 			defer e.Report.Recover("quét " + root)
 			began := time.Now()
-			n, err := w.ScanWith(ctx, root, progress[i])
-			out[i] = RootScan{Root: root, Tree: n, Duration: time.Since(began), Err: err}
-			if err != nil {
-				e.Report.Error("quét lỗi", "root", root, "error", err)
+			r := RootScan{Root: root, Scanner: ScannerWalker, Why: e.MFTOff}
+			if e.MFT {
+				res, err := e.scanMFT(ctx, root, progress[i])
+				if err == nil {
+					r.Tree, r.Scanner = res.Tree, ScannerMFT
+					stats.SkippedLinks.Add(int64(res.Links))
+				} else {
+					r.Why = err.Error()
+					e.Report.Warn("không quét được bằng MFT, chuyển sang duyệt thư mục", "root", root, "error", err)
+					progress[i].Files.Store(0)
+					progress[i].Bytes.Store(0)
+				}
+			}
+			if r.Tree == nil {
+				r.Tree, r.Err = w.ScanWith(ctx, root, progress[i])
+			}
+			r.Duration = time.Since(began)
+			out[i] = r
+			if r.Err != nil {
+				e.Report.Error("quét lỗi", "root", root, "error", r.Err)
 			}
 			if onDone != nil {
-				onDone(i, out[i])
+				onDone(i, r)
 			}
 		}()
 	}
@@ -139,7 +165,8 @@ func (e *Env) ScanRoots(ctx context.Context, roots []string, progress []*scan.Pr
 		files, bytes := progress[i].Files.Load(), progress[i].Bytes.Load()
 		info.Files += files
 		info.Bytes += bytes
-		info.Roots = append(info.Roots, report.RootInfo{Root: r.Root, Duration: r.Duration, Files: files, Bytes: bytes})
+		info.Roots = append(info.Roots, report.RootInfo{Root: r.Root, Duration: r.Duration, Files: files, Bytes: bytes,
+			Scanner: r.Scanner, Why: r.Why})
 		if firstErr == nil {
 			firstErr = r.Err
 		}
@@ -151,6 +178,28 @@ func (e *Env) ScanRoots(ctx context.Context, roots []string, progress []*scan.Pr
 		done(report.OK, nil)
 	}
 	return out
+}
+
+// scanMFT reads one root from the MFT and records what the table holds beyond the tree.
+func (e *Env) scanMFT(ctx context.Context, root string, p *scan.Progress) (*mft.Result, error) {
+	done := e.Report.Step("đọc MFT " + root)
+	res, err := mft.ScanVolume(ctx, root, mft.Options{Progress: p, OnPanic: e.Report.Panic})
+	if err != nil {
+		done(report.Failed, err)
+		return nil, err
+	}
+	done(report.OK, nil)
+	e.Report.Info("mft", "root", root, "records", res.Records, "read", res.Read.String(), "total", res.Total.String(),
+		"corrupt", res.Corrupt, "links", res.Links, "orphans", res.Orphans, "orphanBytes", res.OrphanBytes,
+		"metaBytes", res.MetaBytes, "hardlinkNames", res.HardlinkFiles, "hardlinkBytes", res.HardlinkBytes)
+	if res.Corrupt > 0 {
+		e.Report.Warn("bỏ qua bản ghi MFT không đọc được", "root", root, "count", res.Corrupt,
+			"samples", strings.Join(res.CorruptSamples, "; "))
+	}
+	if res.Orphans > 0 {
+		e.Report.Info("tệp/thư mục không xác định được thư mục cha", "root", root, "count", res.Orphans, "bytes", res.OrphanBytes)
+	}
+	return res, nil
 }
 
 // tidy drops docker items of a daemon seen twice (Docker Desktop seen from

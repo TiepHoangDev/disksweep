@@ -140,13 +140,17 @@ func flagNotes(it *Item, n *scan.Node) {
 	}
 }
 
+const virtualReason = "mục tổng hợp, không phải thư mục thật trên ổ"
+
 // FolderItem is the item of one folder of the tree.
 func FolderItem(n *scan.Node, p *protect.Protector) Item {
 	path := n.Path()
 	it := Item{ID: "dir:" + path, Title: path, Section: Big, Paths: []string{path}, Size: n.Size, Safety: DataLoss,
 		Order: OrderFiles, Action: Action{Kind: ActDelete}}
 	flagNotes(&it, n)
-	if v := p.Check(path); v.Protected() {
+	if n.Flags&scan.Virtual != 0 {
+		it.Protected, it.Note = virtualReason, virtualReason
+	} else if v := p.Check(path); v.Protected() {
 		it.Protected, it.Note = v.Reason, v.Reason
 	}
 	return it
@@ -181,6 +185,9 @@ func FileItem(path string, size int64, p *protect.Protector) Item {
 // and why it may not be deleted. known are the current candidates by path.
 func TreeLabel(n *scan.Node, path string, known map[string]Item, p *protect.Protector) (safety Safety, note, protected string) {
 	safety = DataLoss
+	if n.Flags&scan.Virtual != 0 {
+		return safety, "", virtualReason
+	}
 	if v := p.CheckEntry(path); v.Protected() {
 		return safety, "", v.Reason
 	}

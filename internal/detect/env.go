@@ -26,6 +26,8 @@ type Env struct {
 	UserID   string
 	Elevated bool
 	Scanned  *Scanned // nil without a folder walk
+	MFT      bool     // scan roots from the NTFS MFT (Windows, administrator)
+	MFTOff   string   // why not, for the report
 }
 
 // Detector finds candidates of one kind.

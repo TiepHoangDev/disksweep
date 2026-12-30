@@ -18,6 +18,7 @@ func TestWindowsRules(t *testing.T) {
 		`D:\WSL\Debian`: Subtree, `D:\WSL\Debian\sub`: Subtree, `D:\WSL`: Container, `D:\vm\disk.VHDX`: Subtree,
 		`E:\tools`: Container, `relative\path`: Subtree, `\\server\share`: Subtree, `C:\a\..\Windows`: Subtree,
 		`D:\n100-work\hf-cache`: None, `C:\Users\AM4\AppData\Local\Temp\x`: None, `D:\WSL2-old`: None,
+		`C:\Boot`: Subtree, `C:\EFI\Microsoft`: Subtree, `c:\bootmgr`: Subtree, `D:\boot`: None,
 		`C:\Users\AM4\.cache\huggingface`: None,
 	}
 	for path, want := range cases {

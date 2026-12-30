@@ -13,7 +13,7 @@ func BigFolders(roots []*Node, minSize int64, top int, descend func(path string)
 	var out []*Node
 	var visit func(n *Node)
 	visit = func(n *Node) {
-		if n.Size < minSize {
+		if n.Size < minSize || n.Flags&Virtual != 0 {
 			return
 		}
 		open := descend != nil && descend(n.Path())

@@ -66,6 +66,8 @@ type RootInfo struct {
 	Duration time.Duration
 	Files    int64
 	Bytes    int64
+	Scanner  string // "mft" or "walker"
+	Why      string // why the MFT was not used
 }
 
 // Report is safe for concurrent use.
@@ -421,7 +423,11 @@ func (r *Report) render(w io.Writer) {
 	} else {
 		p("- Thời gian: %s, số tệp: %d, dung lượng: %s", s.Duration.Round(time.Millisecond), s.Files, sys.HumanSize(s.Bytes))
 		for _, x := range s.Roots {
-			p("  - %s: %s, %d tệp, %s", x.Root, x.Duration.Round(time.Millisecond), x.Files, sys.HumanSize(x.Bytes))
+			how := x.Scanner
+			if x.Why != "" {
+				how += " (không dùng MFT: " + x.Why + ")"
+			}
+			p("  - %s: %s, %d tệp, %s, cách quét: %s", x.Root, x.Duration.Round(time.Millisecond), x.Files, sys.HumanSize(x.Bytes), how)
 		}
 		p("- Bỏ qua link/junction: %d, điểm mount khác: %d", s.Links, s.Mounts)
 		p("- Bị từ chối quyền: %d, lỗi đọc khác: %d", s.PermDenied, s.OtherErrors)
