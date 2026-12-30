@@ -7,7 +7,7 @@ Không mục nào được tick sẵn.
 
 ```
 bash build.sh                          # ra dist/disksweep.exe và dist/disksweep-linux-amd64
-disksweep                              # quét mọi ổ cố định (Linux: /)
+disksweep                              # mở giao diện web, quét mọi ổ cố định (Linux: /)
 disksweep D:\data --top 10             # chỉ quét thư mục chỉ định
 disksweep --no-scan                    # chỉ dọn thông minh (nhanh)
 disksweep --dry-run                    # làm mọi bước nhưng không xoá gì
@@ -15,19 +15,36 @@ disksweep --list [--json]              # in danh sách rồi thoát
 disksweep --select id1,id2 --yes       # dọn đúng các ID (lấy từ --list)
 ```
 
-Tuỳ chọn khác: `--min-size 500MB` (ngưỡng thư mục lớn), `--report-dir <thư mục>`.
+Tuỳ chọn khác: `--addr 127.0.0.1:7788` (cố định cổng), `--no-open` (chỉ in địa chỉ), `--min-size 500MB` (ngưỡng thư mục lớn), `--report-dir <thư mục>`.
 Đơn vị tính theo 1024 (như Windows Explorer).
+
+## Giao diện web
+
+Chạy `disksweep` (hoặc bấm đúp tệp chạy): công cụ mở một máy chủ chỉ nghe trên `127.0.0.1`, in địa chỉ có kèm mã và mở trình
+duyệt. Giữ cửa sổ dòng lệnh đang mở; đóng bằng nút **Thoát** hoặc `ctrl+c`.
+
+- Mỗi ổ có một thẻ: đã dùng, còn trống, tiến độ quét.
+- **Cây thư mục**: thư mục xếp theo dung lượng, tick được bất kỳ thư mục nào và tệp từ 50 MB (tệp nhỏ hơn gộp thành
+  "N tệp khác"). Ổ nào quét xong thì duyệt và tick được ngay. Phím: `↑↓` di chuyển, `→` mở, `←` thu, phím cách tick.
+- **Dọn thông minh**: danh sách công cụ tự tìm ra, hiện dần khi từng phần dò xong.
+- Bấm **Xoá đã chọn** để xem lại danh sách, xác nhận, theo dõi từng bước và nhận đường dẫn báo cáo.
+
+Trên máy Linux từ xa (qua SSH):
+
+```
+ssh -L 7788:127.0.0.1:7788 user@may-chu
+./disksweep-linux-amd64 --addr 127.0.0.1:7788      # chạy trong phiên SSH đó, mở địa chỉ được in ra trên máy bạn
+```
+
+Địa chỉ có mã riêng cho mỗi lần chạy, không gửi cho người khác. Công cụ từ chối địa chỉ không phải loopback và mọi yêu cầu
+thiếu mã hoặc đến từ trang web khác.
 
 ## Công cụ dọn được gì
 
 - **Dọn thông minh**: Docker (build cache, image, container đã dừng, volume; cả Docker trong WSL), nén ổ ảo WSL, thùng rác,
   tệp tạm cũ hơn 7 ngày, cache của npm/pnpm/yarn/bun/pip/uv/HuggingFace/Go/NuGet/Gradle/cargo/Playwright/puppeteer,
   `node_modules` của dự án không đổi hơn 30 ngày, venv Python, `target`, `.next`, `bin`/`obj` (từ 200 MB), log journald và gói apt (Linux).
-- **Thư mục lớn nhất**: bấm `→` để xem thư mục con và tick từng cái.
-
-## Phím
-
-`↑↓` hoặc `jk` di chuyển, phím cách tick, `→` mở, `←` thu, `enter` sang xác nhận, `q` thoát. Khi đang thực hiện, `ctrl+c` để huỷ.
+- **Cây thư mục**: bất kỳ thư mục hoặc tệp lớn nào không bị bảo vệ.
 
 ## Mức an toàn
 
