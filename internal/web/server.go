@@ -20,9 +20,11 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"disksweep/internal/detect"
+	"disksweep/internal/report"
 )
 
 //go:embed static
@@ -37,6 +39,9 @@ type Config struct {
 	DryRun bool
 	Addr   string // loopback host:port, port 0 picks a free one
 	NoOpen bool
+	// Elevate, when set, starts a copy running as administrator and returns its
+	// URL. It is nil when this process needs no elevation or cannot elevate.
+	Elevate func(context.Context) (string, error)
 }
 
 // Server owns the listener, the token and the session.
@@ -48,6 +53,8 @@ type Server struct {
 	ctx   context.Context
 	quit  context.CancelFunc
 	s     *session
+
+	elevating atomic.Bool
 }
 
 // New binds the address and starts the scan. The server stops when ctx ends.
@@ -121,6 +128,11 @@ type logWriter struct{ sv *Server }
 func (w logWriter) Write(p []byte) (int, error) {
 	w.sv.cfg.Env.Report.Warn("máy chủ web", "message", strings.TrimSpace(string(p)))
 	return len(p), nil
+}
+
+// OpenBrowser opens url with the desktop's default browser.
+func OpenBrowser(rep *report.Report, url string) error {
+	return openTarget(&Server{cfg: Config{Env: &detect.Env{Report: rep}}}, url)
 }
 
 // openTarget opens a URL or folder with the desktop's default program.
@@ -209,6 +221,25 @@ func (sv *Server) Handler() http.Handler {
 	})
 	api("POST /api/open-report", func(http.ResponseWriter, *http.Request) (any, error) {
 		return ok, openTarget(sv, filepath.Dir(sv.cfg.Env.Report.Path()))
+	})
+	api("POST /api/elevate", func(http.ResponseWriter, *http.Request) (any, error) {
+		if sv.cfg.Elevate == nil {
+			return nil, refuse(http.StatusConflict, "không cần hoặc không thể chạy lại bằng quyền admin")
+		}
+		if sv.s.executing() {
+			return nil, refuse(http.StatusConflict, "đang xoá, chờ xong đã")
+		}
+		if !sv.elevating.CompareAndSwap(false, true) {
+			return nil, refuse(http.StatusConflict, "đang chờ cấp quyền admin")
+		}
+		defer sv.elevating.Store(false)
+		url, err := sv.cfg.Elevate(sv.ctx)
+		if err != nil {
+			return nil, refuse(http.StatusConflict, "không chạy lại được bằng quyền admin: %w", err)
+		}
+		// The page moves to the new server; this one stops after answering.
+		time.AfterFunc(time.Second, sv.quit)
+		return map[string]string{"url": url}, nil
 	})
 	api("POST /api/quit", func(w http.ResponseWriter, _ *http.Request) (any, error) {
 		if sv.s.executing() {

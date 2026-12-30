@@ -201,13 +201,14 @@ type state struct {
 	DryRun    bool         `json:"dryRun"`
 	NoScan    bool         `json:"noScan"`
 	Elevated  bool         `json:"elevated"`
+	Slow      bool         `json:"slow"` // no administrator rights: folders are walked
 	Report    string       `json:"report"`
 	Drives    []driveState `json:"drives"`
 }
 
 func (s *session) state() state {
 	st := state{ScanID: s.scanID, Scanning: s.scanning, Executing: s.busy, DryRun: s.cfg.DryRun, NoScan: s.cfg.Opts.NoScan,
-		Elevated: s.cfg.Env.Elevated, Report: s.cfg.Env.Report.Path()}
+		Elevated: s.cfg.Env.Elevated, Slow: s.cfg.Elevate != nil, Report: s.cfg.Env.Report.Path()}
 	for _, r := range s.roots {
 		d := driveState{Root: r.path, Files: r.progress.Files.Load(), Bytes: r.progress.Bytes.Load(), Done: r.done,
 			Scanned: r.tree != nil, Error: r.err}

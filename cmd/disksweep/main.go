@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -59,6 +60,8 @@ func (s *size) Set(v string) error {
 
 type options struct {
 	dryRun, noScan, list, json, yes, noOpen bool
+	elevate, noElevate, noMFT, child        bool
+	portFile, outFile, compare              string
 	addr                                    string
 	top                                     int
 	minSize                                 size
@@ -82,9 +85,21 @@ func parse(args []string, errOut io.Writer) (options, error) {
 	fs.BoolVar(&o.yes, "yes", false, "cùng --select: xác nhận xoá, không hỏi")
 	fs.StringVar(&o.addr, "addr", "127.0.0.1:0", "địa chỉ giao diện web (chỉ loopback; cổng 0: tự chọn)")
 	fs.BoolVar(&o.noOpen, "no-open", false, "không tự mở trình duyệt, chỉ in địa chỉ")
+	fs.BoolVar(&o.noElevate, "no-elevate", false, "Windows: không xin quyền admin (quét chậm hơn)")
+	fs.BoolVar(&o.elevate, "elevate", false, "Windows: cùng --list/--select, xin quyền admin để quét nhanh")
+	// Internal and diagnostic flags, left out of the help.
+	fs.BoolVar(&o.noMFT, "no-mft", false, "")
+	fs.BoolVar(&o.child, "elevated-child", false, "")
+	fs.StringVar(&o.portFile, "port-file", "", "")
+	fs.StringVar(&o.outFile, "out-file", "", "")
+	fs.StringVar(&o.compare, "compare-scanners", "", "")
 	fs.Usage = func() {
 		fmt.Fprintln(errOut, "Cách dùng: disksweep [đường dẫn...] [tuỳ chọn]")
-		fs.PrintDefaults()
+		fs.VisitAll(func(f *flag.Flag) {
+			if f.Usage != "" {
+				fmt.Fprintf(errOut, "  --%s\n      %s\n", f.Name, f.Usage)
+			}
+		})
 	}
 	// Flags may come before and after the paths.
 	for {
@@ -133,6 +148,21 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	o, perr := parse(args, stderr)
 	if errors.Is(perr, flag.ErrHelp) {
 		return 0
+	}
+	if o.outFile != "" {
+		// The elevated copy of a command line mode answers through this file.
+		f, err := os.OpenFile(o.outFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			fmt.Fprintln(stderr, "Không mở được tệp kết quả:", err)
+			return 1
+		}
+		defer func() {
+			if err := f.Close(); err != nil {
+				fmt.Fprintln(os.Stderr, "Không đóng được tệp kết quả:", err)
+				code = 1
+			}
+		}()
+		stdout, stderr = f, f
 	}
 	rep, reportDir, err := newReport(o.reportDir, report.Meta{Version: version, Commit: commit, Args: args})
 	if err != nil {
@@ -226,7 +256,52 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	windows := runtime.GOOS == "windows"
+	webMode := len(o.ids) == 0 && !o.list && o.compare == ""
+	// The NTFS table can only be read by an administrator. The page asks for that
+	// by itself; scripts only with --elevate, so that they never meet a prompt.
+	if windows && !env.Elevated && !o.child && !o.noElevate && !o.noScan && (webMode || o.elevate) {
+		if webMode {
+			url, err := elevatedUI(ctx, rep, o)
+			if err == nil {
+				fmt.Fprintf(stdout, "Giao diện (quyền admin): %s\n", url)
+				if !o.noOpen {
+					if err := web.OpenBrowser(rep, url); err != nil {
+						rep.Warn("không tự mở được trình duyệt, hãy mở địa chỉ đã in", "error", err)
+						fmt.Fprintln(stderr, "Không tự mở được trình duyệt, hãy mở địa chỉ trên:", err)
+					}
+				}
+				return 0
+			}
+			rep.Warn("tiếp tục không có quyền admin", "error", err)
+			fmt.Fprintln(stderr, "Tiếp tục không có quyền admin (quét chậm hơn):", err)
+		} else {
+			exit, err := elevatedCLI(ctx, rep, o, stdout)
+			if err == nil {
+				return exit
+			}
+			if !errors.Is(err, sys.ErrElevationDeclined) {
+				return fail(1, "Không chạy được bằng quyền admin", err)
+			}
+			rep.Warn("tiếp tục không có quyền admin", "error", err)
+			fmt.Fprintln(stderr, "Tiếp tục không có quyền admin:", err)
+		}
+	}
 	switch {
+	case o.noMFT:
+		env.MFTOff = "tắt bằng --no-mft"
+	case windows && !env.Elevated:
+		env.MFTOff = "không có quyền admin"
+	case windows:
+		env.MFT = true
+	}
+
+	switch {
+	case o.compare != "":
+		if err := compareScanners(ctx, env, o.compare, stdout); err != nil {
+			return fail(1, "So sánh không xong", err)
+		}
+		return 0
 	case len(o.ids) > 0:
 		return selectRun(ctx, env, opts, o, stdout, fail)
 	case o.list:
@@ -252,12 +327,29 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		}
 		return 0
 	}
-	sv, err := web.New(ctx, web.Config{Env: env, Opts: opts, DryRun: o.dryRun, Addr: o.addr, NoOpen: o.noOpen})
+	cfg := web.Config{Env: env, Opts: opts, DryRun: o.dryRun, Addr: o.addr, NoOpen: o.noOpen || o.child}
+	if windows && !env.Elevated && !o.noScan {
+		cfg.Elevate = func(ctx context.Context) (string, error) {
+			again := o
+			host, _, err := net.SplitHostPort(o.addr)
+			if err != nil {
+				return "", err
+			}
+			again.addr = net.JoinHostPort(host, "0") // this server still holds its port
+			return elevatedUI(ctx, rep, again)
+		}
+	}
+	sv, err := web.New(ctx, cfg)
 	if err != nil {
 		return fail(1, "Không mở được giao diện", err)
 	}
 	// The URL carries the token: printed here only, never written to the report.
 	fmt.Fprintf(stdout, "Giao diện: %s\nGiữ cửa sổ này mở; bấm Thoát trên trang hoặc Ctrl+C để dừng.\n", sv.URL())
+	if o.portFile != "" {
+		if err := writeAnswer(o.portFile, sv.URL()); err != nil {
+			return fail(1, "Không trả được địa chỉ cho tiến trình gọi", err)
+		}
+	}
 	if err := sv.Serve(); err != nil {
 		return fail(1, "Lỗi giao diện", err)
 	}

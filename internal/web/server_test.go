@@ -203,3 +203,18 @@ func TestExecuteRefusesAndDeletes(t *testing.T) {
 		t.Fatalf("%+v", last)
 	}
 }
+
+func TestElevate(t *testing.T) {
+	sv, _ := testServer(t)
+	if w := do(sv, "POST", "/api/elevate", "", nil); w.Code != 409 {
+		t.Fatal("elevate without a way to do it", w.Code, w.Body)
+	}
+	sv.cfg.Elevate = func(context.Context) (string, error) { return "", sys.ErrElevationDeclined }
+	if w := do(sv, "POST", "/api/elevate", "", nil); w.Code != 409 || !strings.Contains(w.Body.String(), sys.ErrElevationDeclined.Error()) {
+		t.Fatal("declined", w.Code, w.Body)
+	}
+	sv.cfg.Elevate = func(context.Context) (string, error) { return "http://127.0.0.1:1/#t=x", nil }
+	if w := do(sv, "POST", "/api/elevate", "", nil); w.Code != 200 || !strings.Contains(w.Body.String(), "127.0.0.1:1") {
+		t.Fatal("elevated", w.Code, w.Body)
+	}
+}

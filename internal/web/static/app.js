@@ -45,6 +45,8 @@ function showError(message) {
   $("error").hidden = !message;
 }
 
+let elevating = false;
+
 async function api(method, path, body) {
   const headers = { "X-Disksweep-Token": token };
   if (body) headers["Content-Type"] = "application/json";
@@ -440,6 +442,8 @@ function onState(s) {
   state = s;
   $("status").textContent = (s.scanning ? "Đang quét..." : "Sẵn sàng") + (s.dryRun ? " (dry-run)" : "") + (s.elevated ? " (quyền admin)" : "");
   $("rescan").disabled = s.scanning || s.executing;
+  $("slow").hidden = !s.slow;
+  $("elevate").disabled = elevating || s.executing;
   renderDrives();
   // Open a drive as soon as its tree is ready.
   for (const d of s.drives) {
@@ -496,6 +500,18 @@ const rescan = guard(async () => {
 });
 const openReport = guard(() => api("POST", "/api/open-report"));
 
+$("elevate").addEventListener("click", guard(async () => {
+  elevating = true;
+  $("elevate").disabled = true;
+  try {
+    const { url } = await api("POST", "/api/elevate");
+    stopped = true;
+    location.replace(url);
+  } finally {
+    elevating = false;
+    $("elevate").disabled = false;
+  }
+}));
 $("rescan").addEventListener("click", rescan);
 $("report").addEventListener("click", openReport);
 $("quit").addEventListener("click", guard(async () => {
