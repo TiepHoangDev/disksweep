@@ -13,10 +13,27 @@ disksweep --no-scan                    # chỉ dọn thông minh (nhanh)
 disksweep --dry-run                    # làm mọi bước nhưng không xoá gì
 disksweep --list [--json]              # in danh sách rồi thoát
 disksweep --select id1,id2 --yes       # dọn đúng các ID (lấy từ --list)
+disksweep --list --elevate             # Windows: xin quyền admin để quét nhanh
 ```
 
-Tuỳ chọn khác: `--addr 127.0.0.1:7788` (cố định cổng), `--no-open` (chỉ in địa chỉ), `--min-size 500MB` (ngưỡng thư mục lớn), `--report-dir <thư mục>`.
+Tuỳ chọn khác: `--addr 127.0.0.1:7788` (cố định cổng), `--no-open` (chỉ in địa chỉ), `--min-size 500MB` (ngưỡng thư mục lớn), `--report-dir <thư mục>`, `--no-elevate` (không xin quyền admin).
 Đơn vị tính theo 1024 (như Windows Explorer).
+
+## Quét nhanh (Windows, quyền admin)
+
+Mở giao diện web thì công cụ xin quyền admin (hộp UAC) rồi đọc thẳng bảng tệp NTFS ($MFT): mỗi ổ 1,6-3,6 triệu tệp quét xong
+trong vài giây (đo: C: 5,5 s, D: 3-4 s, E: 7-8 s; duyệt thư mục thường: 25 s, 11 s, 21 s). Từ chối UAC hoặc
+dùng `--no-elevate` thì vẫn chạy, quét chậm, có dải thông báo và nút **Chạy lại bằng quyền admin**. Trình duyệt luôn mở bằng quyền
+thường. Cửa sổ dòng lệnh quyền admin giữ địa chỉ và báo cáo; đóng nó là dừng công cụ. `--list`/`--select` chỉ xin quyền khi có
+`--elevate`. Ổ không phải NTFS, ổ mạng, hoặc đọc MFT lỗi thì tự duyệt thư mục; báo cáo ghi mỗi ổ dùng cách nào và vì sao.
+
+Số liệu khác cách duyệt thư mục:
+
+- Tệp hardlink (pnpm, uv, WinSxS, Edge...) chỉ tính **một lần**, nên tổng nhỏ hơn và đúng dung lượng thật hơn. Dung lượng được tính
+  cho một trong các thư mục cùng chứa tệp; xoá một thư mục như vậy có thể giải phóng ít hơn hoặc nhiều hơn số hiển thị.
+- Thấy được thư mục mà duyệt thường bị từ chối (System Volume Information...). Tệp hệ thống của NTFS không nằm trong cây.
+
+Đối chiếu hai cách quét (cần quyền admin): `disksweep --compare-scanners C:,D: --elevate`.
 
 ## Giao diện web
 
@@ -62,7 +79,7 @@ Lưu ý:
 
 - Nén ổ ảo WSL cần quyền admin (hiện hộp UAC) và cần `Optimize-VHD` (tính năng Hyper-V của Windows).
 - Lúc dò, công cụ có thể khởi động WSL để đọc dung lượng Docker (container tự chạy lại theo cấu hình của chúng).
-- Dung lượng ước tính có thể cao hơn thực tế khi nhiều tệp dùng chung dữ liệu (hardlink, ví dụ pnpm).
+- Khi quét chậm, dung lượng có thể cao hơn thực tế vì tệp dùng chung dữ liệu (hardlink) bị tính nhiều lần.
 
 ## Báo cáo và gửi cho AI
 
