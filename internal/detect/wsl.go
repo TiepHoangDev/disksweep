@@ -34,6 +34,15 @@ func UsedBytes(ctx context.Context, r sys.CommandRunner, distro string) (int64, 
 	return used, nil
 }
 
+// fstrimScript finds fstrim in sbin: `wsl --exec` searches only the default
+// PATH, which lacks /sbin (execvpe(fstrim) failed: No such file or directory).
+const fstrimScript = `PATH="$PATH:/usr/sbin:/sbin"; exec fstrim -av`
+
+// FstrimCmd discards the free blocks of a distro's disk so the VHDX can shrink.
+func FstrimCmd(distro string) sys.Cmd {
+	return WSLCmd(distro, "root", 30*time.Minute, "sh", "-c", fstrimScript)
+}
+
 func (e *Env) compactDetectors() []Detector {
 	var out []Detector
 	for _, d := range e.Distros {
@@ -67,4 +76,12 @@ func (e *Env) compactDetectors() []Detector {
 		}})
 	}
 	return out
+}
+
+// CompactNote explains the gain: size-used is an upper bound. ext4 spreads
+// files over the disk and the VHDX frees only whole blocks with no data left,
+// so the file often shrinks less.
+func CompactNote(size, used int64) string {
+	return fmt.Sprintf("tệp %s, bên trong dùng %s; giảm tối đa %s, thực tế thường ít hơn (chỉ thu hồi được khối ổ ảo trống hoàn toàn); tắt toàn bộ WSL trong lúc nén",
+		sys.HumanSize(size), sys.HumanSize(used), sys.HumanSize(max(size-used, 0)))
 }
