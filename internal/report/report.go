@@ -57,6 +57,15 @@ type ScanInfo struct {
 	OtherSamples []string
 	Links        int64
 	Mounts       int64
+	Roots        []RootInfo
+}
+
+// RootInfo is the walk of one root.
+type RootInfo struct {
+	Root     string
+	Duration time.Duration
+	Files    int64
+	Bytes    int64
 }
 
 // Report is safe for concurrent use.
@@ -275,6 +284,24 @@ func (r *Report) Failures() int {
 	return len(r.failures)
 }
 
+// FailedPath is a path that could not be deleted.
+type FailedPath struct {
+	Step  string `json:"step"`
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
+// FailuresSince lists delete failures recorded after the first n.
+func (r *Report) FailuresSince(n int) []FailedPath {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := []FailedPath{}
+	for _, f := range r.failures[min(n, len(r.failures)):] {
+		out = append(out, FailedPath{f.step, f.path, f.err})
+	}
+	return out
+}
+
 // Block attaches a free-form text (log file, volume names, stack trace).
 func (r *Report) Block(title, text string) {
 	r.log.Info("block", "title", title, "text", text)
@@ -393,6 +420,9 @@ func (r *Report) render(w io.Writer) {
 		p("Không quét thư mục.")
 	} else {
 		p("- Thời gian: %s, số tệp: %d, dung lượng: %s", s.Duration.Round(time.Millisecond), s.Files, sys.HumanSize(s.Bytes))
+		for _, x := range s.Roots {
+			p("  - %s: %s, %d tệp, %s", x.Root, x.Duration.Round(time.Millisecond), x.Files, sys.HumanSize(x.Bytes))
+		}
 		p("- Bỏ qua link/junction: %d, điểm mount khác: %d", s.Links, s.Mounts)
 		p("- Bị từ chối quyền: %d, lỗi đọc khác: %d", s.PermDenied, s.OtherErrors)
 		if len(s.PermSamples)+len(s.OtherSamples) > 0 {

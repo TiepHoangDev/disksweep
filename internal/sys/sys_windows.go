@@ -162,3 +162,11 @@ func IsInUse(err error) bool {
 	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION) ||
 		errors.Is(err, windows.ERROR_ACCESS_DENIED)
 }
+
+// UTF8Console makes the console show Vietnamese instead of boxes.
+func UTF8Console() error {
+	if err := windows.SetConsoleOutputCP(65001); err != nil {
+		return fmt.Errorf("SetConsoleOutputCP: %w", err)
+	}
+	return nil
+}

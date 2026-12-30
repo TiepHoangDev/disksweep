@@ -76,3 +76,6 @@ func OwnedByMe(info fs.FileInfo) bool {
 
 // IsInUse reports errors caused by another process holding the file.
 func IsInUse(err error) bool { return errors.Is(err, syscall.EBUSY) || errors.Is(err, syscall.ETXTBSY) }
+
+// UTF8Console is only needed on Windows.
+func UTF8Console() error { return nil }

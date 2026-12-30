@@ -41,6 +41,23 @@ type Node struct {
 	Files    int64
 	Newest   time.Time // newest change, node_modules excluded
 	Flags    Flags
+	Big      []File // own files of at least BigFile; smaller ones are only counted
+}
+
+// BigFile is the size from which a file is remembered individually.
+const BigFile = 50 << 20
+
+// File is one big file of a directory.
+type File struct {
+	Name    string
+	Size    int64
+	ModTime time.Time
+}
+
+// Top is the live size of one direct child folder of a root.
+type Top struct {
+	Name  string
+	Bytes atomic.Int64
 }
 
 // Path rebuilds the full path.
@@ -55,6 +72,23 @@ func (n *Node) Path() string {
 type Progress struct {
 	Files, Bytes atomic.Int64
 	current      atomic.Value
+	mu           sync.Mutex
+	tops         []*Top
+}
+
+// Tops returns the direct child folders of the root met so far.
+func (p *Progress) Tops() []*Top {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]*Top(nil), p.tops...)
+}
+
+func (p *Progress) addTop(name string) *Top {
+	t := &Top{Name: name}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.tops = append(p.tops, t)
+	return t
 }
 
 // Current is the directory being read.
@@ -97,13 +131,18 @@ type Walker struct {
 	Progress *Progress
 	Stats    *Stats
 	OnPanic  func(where string, v any, stack []byte)
+	Workers  int // size of the pool shared by all scans of this walker
 
 	once sync.Once
 	sem  chan struct{}
 }
 
+// DefaultWorkers is the pool size picked by measuring 2, 4 and 8 per CPU.
+func DefaultWorkers() int { return 4 * runtime.NumCPU() }
+
 type walk struct {
 	w      *Walker
+	p      *Progress
 	ctx    context.Context
 	wg     sync.WaitGroup
 	dev    uint64
@@ -111,9 +150,18 @@ type walk struct {
 }
 
 // Scan returns the tree below root. On cancellation the partial tree is returned with the error.
+// Concurrent calls share the pool.
 func (w *Walker) Scan(ctx context.Context, root string) (*Node, error) {
+	return w.ScanWith(ctx, root, nil)
+}
+
+// ScanWith is Scan with a progress of its own (nil: the walker's).
+func (w *Walker) ScanWith(ctx context.Context, root string, p *Progress) (*Node, error) {
 	w.once.Do(func() {
-		w.sem = make(chan struct{}, 4*runtime.NumCPU())
+		if w.Workers <= 0 {
+			w.Workers = DefaultWorkers()
+		}
+		w.sem = make(chan struct{}, w.Workers)
 		if w.Progress == nil {
 			w.Progress = &Progress{}
 		}
@@ -128,10 +176,13 @@ func (w *Walker) Scan(ctx context.Context, root string) (*Node, error) {
 	if sys.IsLink(fi.Mode()) || !fi.IsDir() {
 		return nil, fmt.Errorf("%s không phải thư mục thật (link hoặc tệp), không quét", root)
 	}
-	wk := &walk{w: w, ctx: ctx}
+	if p == nil {
+		p = w.Progress
+	}
+	wk := &walk{w: w, p: p, ctx: ctx}
 	wk.dev, wk.useDev = sys.DeviceID(fi)
 	n := &Node{Name: root, Newest: fi.ModTime()}
-	wk.dir(n, root)
+	wk.dir(n, root, nil)
 	wk.wg.Wait()
 	aggregate(n)
 	return n, ctx.Err()
@@ -147,13 +198,13 @@ func skipLinux(path string) bool {
 	return ok && len(rest) == 1
 }
 
-func (wk *walk) dir(n *Node, path string) {
+func (wk *walk) dir(n *Node, path string, top *Top) {
 	if wk.ctx.Err() != nil {
 		return
 	}
 	w := wk.w
-	w.Progress.current.Store(path)
-	entries, err := os.ReadDir(path)
+	wk.p.current.Store(path)
+	entries, err := readDir(path)
 	if err != nil {
 		w.Stats.add(path, err) // entries read before the failure are still used
 	}
@@ -195,7 +246,11 @@ func (wk *walk) dir(n *Node, path string) {
 			}
 			c := &Node{Name: name, Parent: n, Newest: info.ModTime()}
 			n.Children = append(n.Children, c)
-			wk.spawn(c, full)
+			t := top
+			if n.Parent == nil {
+				t = wk.p.addTop(name)
+			}
+			wk.spawn(c, full, t)
 			continue
 		}
 		switch {
@@ -210,17 +265,37 @@ func (wk *walk) dir(n *Node, path string) {
 		case strings.HasSuffix(lower, ".vhdx"):
 			n.Flags |= HasVHDX
 		}
-		size += sys.AllocatedSize(full, info)
+		s := sys.AllocatedSize(full, info)
+		if s >= BigFile {
+			n.Big = append(n.Big, File{Name: name, Size: s, ModTime: info.ModTime()})
+		}
+		size += s
 		files++
 	}
 	// Only this goroutine writes the node's own fields; children write their own.
 	n.Size, n.Files = size, files
-	w.Progress.Files.Add(files)
-	w.Progress.Bytes.Add(size)
+	wk.p.Files.Add(files)
+	wk.p.Bytes.Add(size)
+	if top != nil {
+		top.Bytes.Add(size)
+	}
+}
+
+// readDir is os.ReadDir without the sort, which nothing here needs.
+func readDir(path string) ([]os.DirEntry, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := f.ReadDir(-1)
+	if cerr := f.Close(); cerr != nil && err == nil {
+		err = cerr
+	}
+	return entries, err
 }
 
 // spawn runs the child in a new goroutine when a slot is free, else inline.
-func (wk *walk) spawn(c *Node, path string) {
+func (wk *walk) spawn(c *Node, path string, top *Top) {
 	select {
 	case wk.w.sem <- struct{}{}:
 		wk.wg.Add(1)
@@ -235,10 +310,10 @@ func (wk *walk) spawn(c *Node, path string) {
 					}
 				}
 			}()
-			wk.dir(c, path)
+			wk.dir(c, path, top)
 		}()
 	default:
-		wk.dir(c, path)
+		wk.dir(c, path, top)
 	}
 }
 
