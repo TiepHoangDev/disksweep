@@ -3,6 +3,7 @@ package report
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -43,6 +44,24 @@ func TestReport(t *testing.T) {
 		if !strings.Contains(md, want) {
 			t.Error("missing", want)
 		}
+	}
+	hb, err := os.ReadFile(r.HTMLPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(hb)
+	for _, want := range []string{"<!doctype html>", "original: access denied", "/r/locked|file", "<code>docker system df</code>",
+		`<pre class="err">`, "2.0 GB", filepath.Base(r.Path())} {
+		if !strings.Contains(page, want) {
+			t.Error("html missing", want)
+		}
+	}
+	if !strings.Contains(r.HTML(), "being used") {
+		t.Error("HTML() lacks the content of the file")
+	}
+	r.Block("<script>alert(1)</script>", "a < b")
+	if h := r.HTML(); strings.Contains(h, "<script>") || !strings.Contains(h, "a &lt; b") {
+		t.Error("html not escaped")
 	}
 	jsonl, err := os.ReadFile(strings.TrimSuffix(r.Path(), ".md") + ".jsonl")
 	if err != nil || !strings.Contains(string(jsonl), `"msg":"delete failed"`) {
