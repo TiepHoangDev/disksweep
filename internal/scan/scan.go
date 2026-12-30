@@ -1,0 +1,278 @@
+// Package scan walks directory trees in parallel without ever following links.
+package scan
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"disksweep/internal/sys"
+)
+
+// Flags describe what a directory directly contains; some propagate to parents.
+type Flags uint16
+
+const (
+	HasGit  Flags = 1 << iota // propagates
+	HasVHDX                   // propagates
+	HasCargo
+	HasCsproj
+	HasPyvenv
+	HasPackageJSON
+	HasHub
+	propagated = HasGit | HasVHDX
+)
+
+// Node is one directory.
+type Node struct {
+	Name     string // full path for a root
+	Parent   *Node
+	Children []*Node
+	Size     int64 // recursive after Scan returns
+	Files    int64
+	Newest   time.Time // newest change, node_modules excluded
+	Flags    Flags
+}
+
+// Path rebuilds the full path.
+func (n *Node) Path() string {
+	if n.Parent == nil {
+		return n.Name
+	}
+	return filepath.Join(n.Parent.Path(), n.Name)
+}
+
+// Progress is updated live and can be read from another goroutine.
+type Progress struct {
+	Files, Bytes atomic.Int64
+	current      atomic.Value
+}
+
+// Current is the directory being read.
+func (p *Progress) Current() string {
+	s, _ := p.current.Load().(string)
+	return s
+}
+
+const maxSamples = 20
+
+// Stats collects the errors met while walking.
+type Stats struct {
+	mu            sync.Mutex
+	PermDenied    int
+	PermSamples   []string
+	OtherErrors   int
+	OtherSamples  []string
+	SkippedLinks  atomic.Int64
+	SkippedMounts atomic.Int64
+}
+
+func (s *Stats) add(path string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if errors.Is(err, fs.ErrPermission) {
+		s.PermDenied++
+		if len(s.PermSamples) < maxSamples {
+			s.PermSamples = append(s.PermSamples, path)
+		}
+		return
+	}
+	s.OtherErrors++
+	if len(s.OtherSamples) < maxSamples {
+		s.OtherSamples = append(s.OtherSamples, fmt.Sprintf("%s: %v", path, err))
+	}
+}
+
+// Walker scans trees. OnPanic receives panics of walker goroutines.
+type Walker struct {
+	Progress *Progress
+	Stats    *Stats
+	OnPanic  func(where string, v any, stack []byte)
+
+	once sync.Once
+	sem  chan struct{}
+}
+
+type walk struct {
+	w      *Walker
+	ctx    context.Context
+	wg     sync.WaitGroup
+	dev    uint64
+	useDev bool
+}
+
+// Scan returns the tree below root. On cancellation the partial tree is returned with the error.
+func (w *Walker) Scan(ctx context.Context, root string) (*Node, error) {
+	w.once.Do(func() {
+		w.sem = make(chan struct{}, 4*runtime.NumCPU())
+		if w.Progress == nil {
+			w.Progress = &Progress{}
+		}
+		if w.Stats == nil {
+			w.Stats = &Stats{}
+		}
+	})
+	fi, err := os.Lstat(root)
+	if err != nil {
+		return nil, fmt.Errorf("không đọc được %s: %w", root, err)
+	}
+	if sys.IsLink(fi.Mode()) || !fi.IsDir() {
+		return nil, fmt.Errorf("%s không phải thư mục thật (link hoặc tệp), không quét", root)
+	}
+	wk := &walk{w: w, ctx: ctx}
+	wk.dev, wk.useDev = sys.DeviceID(fi)
+	n := &Node{Name: root, Newest: fi.ModTime()}
+	wk.dir(n, root)
+	wk.wg.Wait()
+	aggregate(n)
+	return n, ctx.Err()
+}
+
+func skipLinux(path string) bool {
+	switch path {
+	case "/proc", "/sys", "/dev", "/run":
+		return true
+	}
+	// WSL drvfs mounts of Windows drives.
+	rest, ok := strings.CutPrefix(path, "/mnt/")
+	return ok && len(rest) == 1
+}
+
+func (wk *walk) dir(n *Node, path string) {
+	if wk.ctx.Err() != nil {
+		return
+	}
+	w := wk.w
+	w.Progress.current.Store(path)
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		w.Stats.add(path, err) // entries read before the failure are still used
+	}
+	var size, files int64
+	for _, e := range entries {
+		name := e.Name()
+		full := filepath.Join(path, name)
+		if sys.IsLink(e.Type()) {
+			w.Stats.SkippedLinks.Add(1)
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			w.Stats.add(full, err)
+			continue
+		}
+		if sys.IsLink(info.Mode()) {
+			w.Stats.SkippedLinks.Add(1)
+			continue
+		}
+		if name != "node_modules" && info.ModTime().After(n.Newest) {
+			n.Newest = info.ModTime()
+		}
+		lower := strings.ToLower(name)
+		if lower == ".git" {
+			n.Flags |= HasGit
+		}
+		if info.IsDir() {
+			if lower == "hub" {
+				n.Flags |= HasHub
+			}
+			if runtime.GOOS == "linux" && skipLinux(full) {
+				w.Stats.SkippedMounts.Add(1)
+				continue
+			}
+			if dev, ok := sys.DeviceID(info); ok && wk.useDev && dev != wk.dev {
+				w.Stats.SkippedMounts.Add(1)
+				continue
+			}
+			c := &Node{Name: name, Parent: n, Newest: info.ModTime()}
+			n.Children = append(n.Children, c)
+			wk.spawn(c, full)
+			continue
+		}
+		switch {
+		case lower == "cargo.toml":
+			n.Flags |= HasCargo
+		case lower == "pyvenv.cfg":
+			n.Flags |= HasPyvenv
+		case lower == "package.json":
+			n.Flags |= HasPackageJSON
+		case strings.HasSuffix(lower, ".csproj"):
+			n.Flags |= HasCsproj
+		case strings.HasSuffix(lower, ".vhdx"):
+			n.Flags |= HasVHDX
+		}
+		size += sys.AllocatedSize(full, info)
+		files++
+	}
+	// Only this goroutine writes the node's own fields; children write their own.
+	n.Size, n.Files = size, files
+	w.Progress.Files.Add(files)
+	w.Progress.Bytes.Add(size)
+}
+
+// spawn runs the child in a new goroutine when a slot is free, else inline.
+func (wk *walk) spawn(c *Node, path string) {
+	select {
+	case wk.w.sem <- struct{}{}:
+		wk.wg.Add(1)
+		go func() {
+			defer wk.wg.Done()
+			defer func() { <-wk.w.sem }()
+			defer func() {
+				if v := recover(); v != nil {
+					wk.w.Stats.add(path, fmt.Errorf("panic: %v", v))
+					if wk.w.OnPanic != nil {
+						wk.w.OnPanic("scan "+path, v, debug.Stack())
+					}
+				}
+			}()
+			wk.dir(c, path)
+		}()
+	default:
+		wk.dir(c, path)
+	}
+}
+
+func aggregate(n *Node) {
+	for _, c := range n.Children {
+		aggregate(c)
+		n.Size += c.Size
+		n.Files += c.Files
+		n.Flags |= c.Flags & propagated
+		if c.Name != "node_modules" && c.Newest.After(n.Newest) {
+			n.Newest = c.Newest
+		}
+	}
+}
+
+// Find returns the node of path inside the tree, or nil.
+func Find(root *Node, path string) *Node {
+	rel, err := filepath.Rel(root.Name, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	if rel == "." {
+		return root
+	}
+	n := root
+next:
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		for _, c := range n.Children {
+			if c.Name == part || (runtime.GOOS == "windows" && strings.EqualFold(c.Name, part)) {
+				n = c
+				continue next
+			}
+		}
+		return nil
+	}
+	return n
+}
