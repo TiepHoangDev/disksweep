@@ -64,7 +64,7 @@ duyệt. Giữ cửa sổ dòng lệnh đang mở; đóng bằng nút **Thoát**
   tên màu xanh và biểu tượng chổi.
 - Công tắc **Chỉ hiện Dọn thông minh**: cây vẫn bắt đầu từ các ổ nhưng chỉ còn các mục công cụ tự tìm ra (hiện dần khi
   từng phần dò xong) và thư mục cha của chúng. Mỗi thư mục cha ghi tổng dung lượng, số mục, và có ô tick mọi mục bên
-  dưới. Mục không gắn thư mục (lệnh docker, wsl...) nằm ở nhóm "Khác".
+  dưới. Mục chạy bằng lệnh (Docker, nén ổ WSL, thùng rác...) nằm ở nhóm "Dọn bằng lệnh" trên cùng.
 - Bấm **Xoá đã chọn** để xem lại danh sách, xác nhận, theo dõi từng bước; xong thì bấm đường dẫn báo cáo trong hộp kết quả để mở nó ở thẻ mới.
 
 Trên máy Linux từ xa (qua SSH):

@@ -288,13 +288,14 @@ function tickMany(items, off) {
  * Folder tree filtered to the smart items: drives at the root, then only the folders leading to an item.
  * Why: with the switch on the user wants the same tree, showing the cleanable leaves and their parents
  * (feedback 2026-12-30). Built from the items' paths, so no folder has to be loaded from the server.
- * Flow: place each item under the parent of its first path -> items without a path go to "Khác" -> folders with a
+ * Flow: place each item under the parent of its first path -> items without a path go to the command group, shown
+ * first because it frees the most with one tick (feedback 2026-12-30) -> folders with a
  * single sub-folder collapse into one row (a\b\c) -> children sorted by cleanable size.
  * A folder row's checkbox ticks the items below it, never the folder itself.
  */
 function smartRows() {
   const roots = new Map();
-  const other = { name: "Khác (lệnh, không theo thư mục)", path: "", kids: new Map(), items: [] };
+  const other = { name: "Dọn bằng lệnh (Docker, WSL, thùng rác...)", path: "", kids: new Map(), items: [] };
   for (const it of lists.smart) {
     if (!it.paths?.length) {
       other.items.push(it);
@@ -351,8 +352,8 @@ function smartRows() {
     const i = state.drives.findIndex((d) => norm(d.root).replace(/[\\/]+$/, "") === norm(n.name).replace(/[\\/]+$/, ""));
     return i < 0 ? 999 : i;
   };
-  for (const n of [...roots.values()].sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name))) branch(n, 0, "");
   if (other.items.length) branch(other, 0, "");
+  for (const n of [...roots.values()].sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name))) branch(n, 0, "");
   const note = state.scanning ? "Đang dò và quét, danh sách còn cập nhật..." : rows.length ? "" : "Không có mục nào đáng dọn.";
   if (note) rows.push({ r: { type: "note", name: note }, depth: 0, key: "smart|note", parentKey: "" });
   return rows;
