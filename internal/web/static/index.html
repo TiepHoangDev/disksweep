@@ -22,20 +22,18 @@
     <button id="elevate">Chạy lại bằng quyền admin</button>
   </div>
   <section id="drives"></section>
-  <nav>
-    <button class="tab active" data-tab="tree">Cây thư mục</button>
-    <button class="tab" data-tab="smart">Dọn thông minh <span id="smartCount"></span></button>
-  </nav>
   <main>
-    <div id="tab-tree">
-      <p class="hint">Phím: ↑↓ di chuyển, → mở, ← thu, phím cách để tick.</p>
+    <div class="tools">
+      <label class="switch"><input type="checkbox" id="smartOnly"> Chỉ hiện Dọn thông minh <span id="smartCount"></span></label>
+      <span class="hint">Phím: ↑↓ di chuyển, → mở, ← thu, phím cách để tick.</span>
+    </div>
+    <div>
       <div class="row head">
         <span></span><span>Tên</span><span class="num">Dung lượng</span><span>% thư mục cha</span>
         <span class="num">Số tệp</span><span>Ngày sửa</span><span>Mức an toàn</span>
       </div>
       <div id="tree" tabindex="0" role="tree" aria-label="Cây thư mục"></div>
     </div>
-    <div id="tab-smart" hidden><div id="smart"></div></div>
   </main>
   <footer>
     <span id="picked">Chưa chọn mục nào</span>

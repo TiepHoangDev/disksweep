@@ -110,8 +110,8 @@ function toggle(id, bytes) {
 
 function renderAll() {
   renderPicked();
-  renderTree();
   renderSmart();
+  renderTree();
 }
 
 function renderPicked() {
@@ -142,8 +142,8 @@ function checkbox(id, bytes, protectedReason, path) {
 
 /* ---------- drives ---------- */
 
-// Level of a drive by its free share, for the meter colour (user feedback 2026-12-30: warn in yellow/red).
-const freeLevel = (freePct) => (freePct < 10 ? "bad" : freePct < 25 ? "warn" : "good");
+// Level of a drive by its free share: yellow from 80% used, red from 90% (user feedback 2026-12-30).
+const freeLevel = (freePct) => (freePct <= 10 ? "bad" : freePct <= 20 ? "warn" : "good");
 
 /**
  * Drive cards: meter of used space coloured by the free share, and only "free / total".
@@ -212,12 +212,22 @@ const open = guard(async (path, value) => {
   renderTree();
 });
 
+/**
+ * Rows of the single tree view. With the "Chỉ hiện Dọn thông minh" switch on, the rows are the smart items (grouped)
+ * instead of the folders, in the same columns: one screen instead of two tabs (user feedback 2026-12-30).
+ * Row: {r, depth, key, parentKey, exp (can open), isOpen, setOpen(v), tick()}.
+ */
 function treeRows() {
+  return smartOnly ? smartRows() : folderRows();
+}
+
+function folderRows() {
   const rows = [];
   const walk = (r, depth, parentKey) => {
     const key = r.path || parentKey + "|" + r.name;
-    rows.push({ r, depth, key, parentKey });
     const node = r.path && nodes.get(r.path);
+    rows.push({ r, depth, key, parentKey, exp: r.type === "dir" && r.expand, isOpen: Boolean(node?.open),
+      setOpen: (v) => open(r.path, v), tick: r.id && (r.type === "dir" || r.type === "file") ? () => toggle(r.id, r.size) : null });
     if (r.type === "dir" && node?.open) {
       if (!node.children) rows.push({ r: { type: "note", name: "Đang tải..." }, depth: depth + 1, key: key + "|load", parentKey: key });
       else for (const c of node.children) walk(c, depth + 1, key);
@@ -227,8 +237,10 @@ function treeRows() {
     const node = nodes.get(d.root);
     if (d.scanned) {
       const self = node?.data;
+      // A drive has no parent: its row shows how full the disk is (100% read as "disk full", feedback 2026-12-30).
+      const used = d.total ? ((d.total - d.free) * 100) / d.total : 0;
       walk({ ...(self || { type: "dir", expand: true, size: d.bytes, files: d.files }), type: "dir", name: d.root, path: d.root,
-        percent: 100, expand: true }, 0, "");
+        percent: used, expand: true, root: true }, 0, "");
       continue;
     }
     rows.push({ r: { type: "note", name: d.done ? `${d.root}: không có cây thư mục` : `${d.root} đang quét (chưa tick được)` }, depth: 0, key: d.root, parentKey: "" });
@@ -240,46 +252,138 @@ function treeRows() {
   return rows;
 }
 
-function treeRow({ r, depth, key }) {
+let smartOnly = false; // the "Chỉ hiện Dọn thông minh" switch
+let smartById = new Map(); // id -> smart item, for the mark in the folder tree
+const openGroups = new Set(); // expanded groups
+
+// Pattern folders are titled "<kind>: <path>" (detect.Patterns); their kind is the group.
+const groupOf = (it) => (it.id.startsWith("dir:") && it.title.includes(": ") ? it.title.slice(0, it.title.indexOf(": ")) : "");
+
+function smartRow(it, name, depth, parentKey, groupNote) {
+  const note = [it.needsAdmin ? "(cần quyền admin)" : "", it.note === groupNote ? "" : it.note].filter(Boolean).join(" ");
+  // Pattern folders share their ID with the tree, the others have no path.
+  return { r: { type: "smart", id: it.id, name, size: it.size, safety: it.safety, note, protected: it.protected,
+    path: pathOf(it.id), commands: it.commands }, depth, key: "smart|" + it.id, parentKey, tick: () => toggle(it.id, it.size) };
+}
+
+/**
+ * Group of same-kind folders (Python venv, node_modules...) with one checkbox for all of them.
+ * Why: dozens of venvs/caches made the list long (user feedback 2026-12-30); the group shows the total at once.
+ * Flow: open it to see the members; ticking it ticks every member that can be ticked, or unticks all when all are.
+ */
+function groupRow(label, members) {
+  const free = members.filter((it) => !it.protected && !coveredBy(it.id, pathOf(it.id)));
+  const on = free.filter((it) => picked.has(it.id)).length;
+  const notes = new Set(members.map((it) => it.note || ""));
+  const safeties = new Set(members.map((it) => it.safety));
+  const common = notes.size === 1 ? [...notes][0] : undefined;
+  return {
+    r: { type: "group", name: label, count: members.length, size: members.reduce((n, it) => n + it.size, 0),
+      safety: safeties.size === 1 ? [...safeties][0] : "nhiều mức", note: common, free: free.length, on },
+    depth: 0, key: "group|" + label, parentKey: "", common, exp: true, isOpen: openGroups.has(label),
+    setOpen: (v) => {
+      if (v) openGroups.add(label);
+      else openGroups.delete(label);
+      renderTree();
+    },
+    tick: free.length ? () => {
+      const all = on === free.length;
+      for (const it of free) {
+        if (all) picked.delete(it.id);
+        else picked.set(it.id, { size: it.size, path: pathOf(it.id) });
+      }
+      renderAll();
+    } : null,
+  };
+}
+
+function smartRows() {
+  const groups = new Map();
+  for (const it of lists.smart) {
+    const g = groupOf(it);
+    if (g) groups.set(g, [...(groups.get(g) || []), it]);
+  }
+  // A group takes the place of its first (largest) member; a kind with one folder stays a plain row.
+  const rows = [];
+  const drawn = new Set();
+  for (const it of lists.smart) {
+    const g = groupOf(it);
+    if (!g || groups.get(g).length < 2) {
+      rows.push(smartRow(it, it.title, 0, ""));
+      continue;
+    }
+    if (drawn.has(g)) continue;
+    drawn.add(g);
+    const head = groupRow(g, groups.get(g));
+    rows.push(head);
+    if (head.isOpen) for (const m of groups.get(g)) rows.push(smartRow(m, m.title.slice(g.length + 2), 1, head.key, head.common));
+  }
+  const note = state.scanning ? "Đang dò và quét, danh sách còn cập nhật..." : rows.length ? "" : "Không có mục nào đáng dọn.";
+  if (note) rows.push({ r: { type: "note", name: note }, depth: 0, key: "smart|note", parentKey: "" });
+  return rows;
+}
+
+function groupBox(v) {
+  const box = el("input");
+  box.type = "checkbox";
+  box.tabIndex = -1;
+  box.checked = v.r.free > 0 && v.r.on === v.r.free;
+  box.indeterminate = v.r.on > 0 && v.r.on < v.r.free;
+  box.disabled = !v.r.free;
+  box.addEventListener("click", (e) => e.stopPropagation());
+  box.addEventListener("change", () => v.tick());
+  return box;
+}
+
+function treeRow(v) {
+  const { r, depth, key } = v;
   const row = el("div", "row" + (key === focused ? " focus" : ""));
   row.dataset.key = key;
-  const node = r.path && nodes.get(r.path);
   const arrow = el("span", "toggle");
-  if (r.type === "dir" && r.expand) {
+  if (v.exp) {
     const chevron = icon("chevron");
-    if (node?.open) chevron.classList.add("open");
+    if (v.isOpen) chevron.classList.add("open");
     arrow.append(chevron);
     arrow.addEventListener("click", (e) => {
       e.stopPropagation();
       focused = key;
-      open(r.path, !node?.open);
+      v.setOpen(!v.isOpen);
     });
   }
-  const smart = r.id && smartById.get(r.id);
+  const smart = !smartOnly && r.id && smartById.get(r.id);
   let mark = null;
   if (smart) {
     // Folders the smart list also offers get a mark, so they stand out among the ones that lose data.
     mark = el("span", "mark " + (safetyClass[smart.safety] || ""), icon("broom"));
     mark.title = "Có trong Dọn thông minh: " + smart.title + " (" + smart.safety + ")";
   }
-  const name = el("span", "name", arrow,
-    r.type === "dir" || r.type === "partial" ? icon("folder") : r.type === "file" ? icon("file") : null,
-    el("span", r.type === "other" || r.type === "note" ? "muted" : "", r.name), mark);
+  const kind = { dir: "folder", partial: "folder", group: "folder", file: "file", smart: "broom" }[r.type];
+  const text = r.type === "group"
+    ? el("span", "", el("b", "", r.name), el("span", "muted", ` (${r.count} mục)`))
+    : el("span", r.type === "other" || r.type === "note" ? "muted" : "", r.name);
+  const name = el("span", "name", arrow, kind ? icon(kind) : null, text, mark);
   name.style.paddingLeft = depth * 18 + "px";
-  name.title = r.path || r.name;
+  name.title = r.commands?.length ? r.commands.join("\n") : r.path || r.name;
 
-  const box = r.id && (r.type === "dir" || r.type === "file") ? checkbox(r.id, r.size, r.protected, r.path) : el("span");
+  let box = el("span");
+  if (r.type === "group") box = groupBox(v);
+  else if (r.id && v.tick) box = checkbox(r.id, r.size, r.protected, r.path);
   const note = r.type === "note";
-  const bar = el("i");
-  bar.style.width = (r.percent || 0) + "%";
-  // A child taking a big share of its parent is where the space goes (drive roots are always 100%).
-  const share = depth === 0 ? "" : r.percent >= 50 ? " bad" : r.percent >= 20 ? " warn" : "";
+  let pct = el("span");
+  if (r.percent !== undefined) {
+    const bar = el("i");
+    bar.style.width = r.percent + "%";
+    // Yellow from 80%, red from 90% (user feedback 2026-12-30); drive rows show the used share of the disk.
+    const level = r.percent >= 90 ? " bad" : r.percent >= 80 ? " warn" : "";
+    pct = el("span", "pct" + level, el("span", "meter", bar), r.percent.toFixed(1) + "%");
+    if (r.root) pct.title = "Đã dùng của ổ";
+  }
   const label = el("span", "label " + (r.protected ? "protected" : safetyClass[r.safety] || ""),
     r.protected ? "Được bảo vệ: " + r.protected : [r.safety, r.note].filter(Boolean).join(" - "));
   label.title = label.textContent;
   row.append(box, name,
     el("span", "num", note ? "" : size(r.size)),
-    note ? el("span") : el("span", "pct" + share, el("span", "meter", bar), (r.percent || 0).toFixed(1) + "%"),
+    pct,
     el("span", "num", r.files === undefined ? "" : count(r.files)),
     el("span", "", date(r.modified)),
     label);
@@ -288,7 +392,7 @@ function treeRow({ r, depth, key }) {
     $("tree").focus({ preventScroll: true });
     renderTree();
   });
-  row.addEventListener("dblclick", () => r.type === "dir" && open(r.path, !node?.open));
+  row.addEventListener("dblclick", () => v.exp && v.setOpen(!v.isOpen));
   return row;
 }
 
@@ -302,23 +406,22 @@ function renderTree() {
 $("tree").addEventListener("keydown", (e) => {
   let i = visible.findIndex((v) => v.key === focused);
   if (i < 0) return;
-  const { r, parentKey } = visible[i];
-  const node = r.path && nodes.get(r.path);
+  const v = visible[i];
   switch (e.key) {
     case "ArrowDown": i = Math.min(i + 1, visible.length - 1); break;
     case "ArrowUp": i = Math.max(i - 1, 0); break;
     case "Home": i = 0; break;
     case "End": i = visible.length - 1; break;
     case "ArrowRight":
-      if (r.type === "dir" && r.expand && !node?.open) open(r.path, true);
-      else if (node?.open) i = Math.min(i + 1, visible.length - 1);
+      if (v.exp && !v.isOpen) v.setOpen(true);
+      else if (v.isOpen) i = Math.min(i + 1, visible.length - 1);
       break;
     case "ArrowLeft":
-      if (node?.open) open(r.path, false);
-      else if (parentKey) i = Math.max(visible.findIndex((v) => v.key === parentKey), 0);
+      if (v.isOpen) v.setOpen(false);
+      else if (v.parentKey) i = Math.max(visible.findIndex((x) => x.key === v.parentKey), 0);
       break;
     case " ":
-      if (r.id && !r.protected && !coveredBy(r.id, r.path)) toggle(r.id, r.size);
+      if (v.tick && !v.r.protected && !(v.r.id && coveredBy(v.r.id, v.r.path))) v.tick();
       break;
     default: return;
   }
@@ -328,90 +431,10 @@ $("tree").addEventListener("keydown", (e) => {
   $("tree").querySelector(".focus")?.scrollIntoView({ block: "nearest" });
 });
 
-/* ---------- smart list ---------- */
-
-let smartById = new Map(); // id -> smart item, for the mark in the tree
-const openGroups = new Set(); // group labels expanded in the smart list
-
-// Pattern folders are titled "<kind>: <path>" (detect.Patterns); their kind is the group.
-const groupOf = (it) => (it.id.startsWith("dir:") && it.title.includes(": ") ? it.title.slice(0, it.title.indexOf(": ")) : "");
-
-function smartItem(it, title, cls, groupNote) {
-  // Pattern folders share their ID with the tree, the others have no path ID.
-  const box = checkbox(it.id, it.size, it.protected, pathOf(it.id));
-  const note = it.protected ? "Được bảo vệ: " + it.protected : [it.needsAdmin ? "(cần quyền admin)" : "", it.note === groupNote ? "" : it.note].filter(Boolean).join(" ");
-  const body = el("div", "body", el("div", "", title), note ? el("div", "muted", note) : null);
-  if (it.commands?.length) body.title = it.commands.join("\n");
-  return el("label", "item" + (cls || ""), box, body, el("span", "label " + (safetyClass[it.safety] || ""), it.safety), el("span", "num", size(it.size)));
-}
-
-/**
- * Header of a group of same-kind folders (Python venv, node_modules...), with a checkbox for all of them.
- * Why: dozens of venvs/caches made the list long (user feedback 2026-12-30); the group shows the total at once.
- * Flow: click the header to expand; the checkbox ticks every member that can be ticked, or unticks all when all are.
- */
-function smartGroup(label, members) {
-  const free = members.filter((it) => !it.protected && !coveredBy(it.id, pathOf(it.id)));
-  const on = free.filter((it) => picked.has(it.id)).length;
-  const box = el("input");
-  box.type = "checkbox";
-  box.checked = free.length > 0 && on === free.length;
-  box.indeterminate = on > 0 && on < free.length;
-  box.disabled = !free.length;
-  box.addEventListener("click", (e) => e.stopPropagation());
-  box.addEventListener("change", () => {
-    const all = on === free.length;
-    for (const it of free) {
-      if (all) picked.delete(it.id);
-      else picked.set(it.id, { size: it.size, path: pathOf(it.id) });
-    }
-    renderAll();
-  });
-  const isOpen = openGroups.has(label);
-  const chevron = icon("chevron");
-  if (isOpen) chevron.classList.add("open");
-  const notes = new Set(members.map((it) => it.note || ""));
-  const common = notes.size === 1 ? [...notes][0] : undefined;
-  const safeties = new Set(members.map((it) => it.safety));
-  const total = members.reduce((n, it) => n + it.size, 0);
-  const body = el("div", "body",
-    el("div", "name", el("span", "toggle", chevron), el("b", "", label), el("span", "muted", ` (${members.length} mục)`)),
-    el("div", "muted", common || ""));
-  const safety = safeties.size === 1 ? [...safeties][0] : "nhiều mức";
-  const head = el("div", "item group", box, body, el("span", "label " + (safetyClass[safety] || ""), safety), el("span", "num", size(total)));
-  head.addEventListener("click", () => {
-    if (isOpen) openGroups.delete(label);
-    else openGroups.add(label);
-    renderSmart();
-  });
-  const rows = [head];
-  if (isOpen) for (const it of members) rows.push(smartItem(it, it.title.slice(label.length + 2), " child", common));
-  return rows;
-}
-
+// Count on the switch and the ids marked in the folder tree; call before renderTree.
 function renderSmart() {
   $("smartCount").textContent = `(${lists.smart.length})`;
   smartById = new Map(lists.smart.map((it) => [it.id, it]));
-  const groups = new Map();
-  for (const it of lists.smart) {
-    const g = groupOf(it);
-    if (g) groups.set(g, [...(groups.get(g) || []), it]);
-  }
-  // A group takes the place of its first (largest) member; a kind with one folder stays a plain row.
-  const rows = [];
-  const drawn = new Set();
-  for (const it of lists.smart) {
-    const g = groupOf(it);
-    if (g && groups.get(g).length > 1) {
-      if (!drawn.has(g)) rows.push(...smartGroup(g, groups.get(g)));
-      drawn.add(g);
-    } else {
-      rows.push(smartItem(it, it.title));
-    }
-  }
-  if (state?.scanning) rows.push(el("p", "muted", "Đang dò và quét, danh sách còn cập nhật..."));
-  else if (!rows.length) rows.push(el("p", "muted", "Không có mục nào đáng dọn."));
-  $("smart").replaceChildren(...rows);
 }
 
 // Drops ticks whose item no longer exists in a list (tree ticks are checked by the server).
@@ -510,7 +533,7 @@ function renderExec() {
     body.push(el("p", "err", `Bước lỗi: ${done.errors || 0}, đường dẫn không xoá được: ${done.failedCount || 0}`));
     for (const f of done.failed || []) body.push(el("div", "step", el("div", "", f.path), el("div", "err", f.error)));
   }
-  body.push(el("p", "", "Báo cáo: " + (done.reportHtml || done.report)), reportPreview());
+  body.push(el("p", "", "Báo cáo (bấm để mở): ", reportLink(done.reportHtml || done.report)));
   modal(done.dryRun ? "Đã chạy thử xong (không xoá gì)" : "Đã dọn xong", body, [
     button("Mở thư mục báo cáo", openReport),
     button("Quét lại", () => { closeModal(); rescan(); }),
@@ -519,21 +542,24 @@ function renderExec() {
 }
 
 /**
- * Report of the session shown inside the result dialog.
- * Why: the user wants to read what was deleted right away instead of opening a .md file (feedback 2026-12-30).
- * Flow: GET /api/report (token header, so a plain link cannot be used) -> srcdoc of an iframe sandboxed without
- * scripts; the server escapes every text, the sandbox is a second wall.
+ * Report path in the result dialog, opening the HTML report in a new tab.
+ * Why: the user wants a click to a new tab, not a preview in the dialog (feedback 2026-12-30). A plain link cannot
+ * carry the token header, so the page fetches the HTML and links to it as a blob: URL; the blob page keeps this
+ * page's CSP, so no script runs in it (the server also escapes every text).
+ * Flow: GET /api/report when the dialog opens -> blob URL on the link -> click opens a new tab.
  */
-function reportPreview() {
-  const frame = el("iframe", "report");
-  frame.setAttribute("sandbox", "");
-  frame.title = "Báo cáo";
-  const box = el("div", "", frame);
-  api("GET", "/api/report").then((r) => { frame.srcdoc = r.html; }, (e) => {
+function reportLink(path) {
+  const a = el("a", "", path);
+  a.href = "#";
+  a.addEventListener("click", (e) => { if (a.target !== "_blank") e.preventDefault(); });
+  api("GET", "/api/report").then((r) => {
+    a.href = URL.createObjectURL(new Blob([r.html], { type: "text/html" }));
+    a.target = "_blank";
+  }, (e) => {
     console.error(e);
-    box.replaceChildren(el("div", "err", "Không tải được báo cáo: " + e.message));
+    a.replaceWith(el("span", "err", path + " (không tải được báo cáo: " + e.message + ")"));
   });
-  return box;
+  return a;
 }
 
 /* ---------- events ---------- */
@@ -633,14 +659,11 @@ $("clear").addEventListener("click", () => {
   renderAll();
 });
 $("delete").addEventListener("click", confirmDelete);
-for (const tab of document.querySelectorAll(".tab")) {
-  tab.addEventListener("click", () => {
-    for (const other of document.querySelectorAll(".tab")) {
-      other.classList.toggle("active", other === tab);
-      $("tab-" + other.dataset.tab).hidden = other !== tab;
-    }
-  });
-}
+$("smartOnly").addEventListener("change", (e) => {
+  smartOnly = e.target.checked;
+  focused = null;
+  renderTree();
+});
 
 listen().catch((e) => {
   if (stopped) return;
