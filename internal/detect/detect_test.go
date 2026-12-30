@@ -117,6 +117,78 @@ func TestTreeLabelUsesRealProjectAge(t *testing.T) {
 	}
 }
 
+// A Big folder matching a pattern is labelled like the tree, even when its project
+// is active (Patterns does not propose it then); its ID stays "dir:"+path.
+func TestBigItemsLabelPatternsLikeTree(t *testing.T) {
+	now := time.Now()
+	p := &protect.Protector{OS: runtime.GOOS}
+	root := &scan.Node{Name: t.TempDir()}
+	add := func(parent *scan.Node, name string, size int64, flags scan.Flags, newest time.Time) *scan.Node {
+		n := &scan.Node{Name: name, Parent: parent, Size: size, Flags: flags, Newest: newest}
+		parent.Children = append(parent.Children, n)
+		for a := parent; a != nil; a = a.Parent {
+			a.Size += size
+		}
+		return n
+	}
+	recent := now.Add(-2 * 24 * time.Hour)
+	web := add(root, "web", 0, scan.HasPackageJSON, recent)
+	nm := add(web, "node_modules", 600<<20, 0, recent)
+	py := add(root, "py", 0, 0, recent)
+	venv := add(py, ".venv", 500<<20, scan.HasPyvenv, recent)
+	uv := add(root, "uv-cache", 400<<20, scan.HasGit, now)
+	src := add(root, "src", 300<<20, scan.HasGit, now)
+	held := add(root, "huggingface", 300<<20, 0, now)
+	claimed := []string{filepath.Join(held.Path(), "hub")}
+
+	if got := Patterns([]*scan.Node{root}, claimed, p, now); len(got) != 1 || got[0].Paths[0] != uv.Path() {
+		t.Fatalf("only the cache is proposed, active projects are not: %+v", got)
+	}
+	byPath := map[string]Item{}
+	for _, it := range BigItems([]*scan.Node{root}, 100<<20, 0, claimed, p, now) {
+		byPath[it.Paths[0]] = it
+	}
+	known := map[string]Item{claimed[0]: {}}
+	for _, c := range []struct {
+		n      *scan.Node
+		safety Safety
+		want   []string
+		not    []string
+	}{
+		{nm, Redownload, []string{"node_modules", "mới đổi trong 30 ngày", "cài lại"}, nil},
+		{venv, Redownload, []string{"Python venv", "mới đổi trong 30 ngày"}, nil},
+		{uv, Redownload, []string{"tải lại được"}, []string{".git"}},
+		{src, DataLoss, []string{"chứa .git"}, nil},
+		{held, DataLoss, nil, []string{"tải lại"}},
+	} {
+		path := c.n.Path()
+		it, ok := byPath[path]
+		if !ok {
+			t.Errorf("%s: not in Big", path)
+			continue
+		}
+		if it.ID != "dir:"+path || it.Protected != "" {
+			t.Errorf("%s: ID %q protected %q", path, it.ID, it.Protected)
+		}
+		if it.Safety != c.safety {
+			t.Errorf("%s: safety %v, want %v (%q)", path, it.Safety, c.safety, it.Note)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(it.Note, w) {
+				t.Errorf("%s: note %q lacks %q", path, it.Note, w)
+			}
+		}
+		for _, w := range c.not {
+			if strings.Contains(it.Note, w) {
+				t.Errorf("%s: note %q has %q", path, it.Note, w)
+			}
+		}
+		if s, note, _ := TreeLabel(c.n, path, known, p, now); s != it.Safety || note != it.Note {
+			t.Errorf("%s: tree says %v %q, Big says %v %q", path, s, note, it.Safety, it.Note)
+		}
+	}
+}
+
 func TestCompactNoteIsAnUpperBound(t *testing.T) {
 	note := CompactNote(71<<30, 57<<30)
 	if !strings.Contains(note, "tối đa") || !strings.Contains(note, "ít hơn") {

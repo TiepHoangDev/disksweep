@@ -389,7 +389,11 @@ func (s *session) lookup(id string) (detect.Item, error) {
 	if !found {
 		if path, ok := strings.CutPrefix(id, "dir:"); ok {
 			if n, _ := s.locate(path); n != nil && samePath(n.Path(), path) {
-				it, found = detect.FolderItem(n, p), true
+				var claimed []string
+				for c := range s.known() {
+					claimed = append(claimed, c)
+				}
+				it, found = detect.FolderItem(n, p, claimed, time.Now()), true
 			}
 		} else if path, ok := strings.CutPrefix(id, "file:"); ok {
 			if n, _ := s.locate(filepath.Dir(path)); n != nil {

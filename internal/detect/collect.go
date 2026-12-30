@@ -80,11 +80,12 @@ func (e *Env) Assemble(detected []Item, trees []*scan.Node, o Options, logDrops 
 				e.Report.Panic("phân tích cây thư mục", v, debug.Stack())
 			}
 		}()
-		for _, it := range Patterns(trees, claimed, e.Protect, time.Now()) {
+		now := time.Now()
+		for _, it := range Patterns(trees, claimed, e.Protect, now) {
 			smart = append(smart, it)
 			claimed = append(claimed, it.Paths...)
 		}
-		big = BigItems(trees, o.MinSize, o.Top, claimed, e.Protect)
+		big = BigItems(trees, o.MinSize, o.Top, claimed, e.Protect, now)
 	}()
 	SortBySize(smart)
 	return smart, big
