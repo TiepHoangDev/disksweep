@@ -3,10 +3,27 @@
 Công cụ dọn ổ đĩa cho Windows và Linux: quét ổ, liệt kê thứ có thể xoá, bạn tick, xác nhận, công cụ xoá rồi ghi một tệp báo cáo.
 Không mục nào được tick sẵn.
 
+![Cây thư mục](docs/images/tree.png)
+
+## Tải về
+
+Bản mới nhất (một tệp chạy, không cần cài):
+
+- Windows: [disksweep.exe](https://github.com/TiepHoangDev/disksweep/releases/latest/download/disksweep.exe)
+- Linux x64: [disksweep-linux-amd64](https://github.com/TiepHoangDev/disksweep/releases/latest/download/disksweep-linux-amd64)
+  (`chmod +x disksweep-linux-amd64`)
+
+Các bản cũ và mã kiểm tra `SHA256SUMS.txt`: [Releases](https://github.com/TiepHoangDev/disksweep/releases).
+Windows có thể hiện cảnh báo SmartScreen vì tệp chưa ký số: bấm **More info** > **Run anyway**.
+
+| Dọn thông minh | Xác nhận trước khi xoá |
+|---|---|
+| ![Dọn thông minh](docs/images/smart.png) | ![Xác nhận xoá](docs/images/confirm.png) |
+
 ## Chạy
 
 ```
-bash build.sh                          # ra dist/disksweep.exe và dist/disksweep-linux-amd64
+bash build.sh                          # tự build: ra dist/disksweep.exe và dist/disksweep-linux-amd64
 disksweep                              # mở giao diện web, quét mọi ổ cố định (Linux: /)
 disksweep D:\data --top 10             # chỉ quét thư mục chỉ định
 disksweep --no-scan                    # chỉ dọn thông minh (nhanh)
@@ -86,3 +103,8 @@ Lưu ý:
 Mỗi lần chạy ghi `disksweep-reports/<ngày-giờ>.md` và `.jsonl` cạnh tệp chạy (không ghi được thì vào thư mục tạm); đường dẫn
 được in khi thoát. Gặp lỗi: gửi tệp `.md` cho AI (kèm `.jsonl`, và `.crash.txt` nếu có). Báo cáo chứa đường dẫn trên máy bạn,
 xem lại trước khi gửi ra ngoài.
+
+## Phát hành
+
+CI (GitHub Actions) chạy vet, test trên Windows và Linux rồi build cho mỗi lần push và PR. Gắn tag `v*` thì CI tạo Release
+kèm hai tệp chạy và `SHA256SUMS.txt`: `git tag v0.1.0 && git push origin v0.1.0`.

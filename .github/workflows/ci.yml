@@ -55,3 +55,24 @@ jobs:
             dist/disksweep.exe
             dist/disksweep-linux-amd64
           if-no-files-found: error
+
+  # Tag v* -> GitHub Release with fixed asset names, so the README links
+  # releases/latest/download/<name> always point at the newest build.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: disksweep-${{ github.sha }}
+          path: dist
+      - name: checksums
+        working-directory: dist
+        run: sha256sum disksweep.exe disksweep-linux-amd64 > SHA256SUMS.txt
+      - name: create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
