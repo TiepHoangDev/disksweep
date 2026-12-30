@@ -43,6 +43,9 @@ main { margin-top: 8px; background: #fff; border-top: 1px solid var(--line); pad
   gap: 8px; align-items: center; height: 26px; border-bottom: 1px solid #eef0f3; white-space: nowrap; }
 .row > * { overflow: hidden; text-overflow: ellipsis; }
 .row.head { font-weight: 600; color: var(--muted); font-size: 12px; }
+/* Smart view: the %, file count and date columns are always empty there, so the safety column gets their room. */
+main.smart .row { grid-template-columns: 24px minmax(240px, 680px) 90px minmax(160px, 1fr); }
+main.smart .row > :nth-child(4), main.smart .row > :nth-child(5), main.smart .row > :nth-child(6) { display: none; }
 #tree:focus { outline: none; }
 #tree .row.cleanable .name { color: var(--blue); font-weight: 500; }
 #tree .row:hover { background: #f0f6fd; }
