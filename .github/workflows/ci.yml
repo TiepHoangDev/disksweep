@@ -1,0 +1,57 @@
+# Repo public: GitHub-hosted runners are free, so this repo runs on them
+# (not on the self-hosted aff-build runners other repos use).
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: go vet (windows + linux)
+        shell: bash
+        run: |
+          GOOS=windows go vet ./...
+          GOOS=linux go vet ./...
+      - name: go test
+        run: go test ./...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # build.sh uses git describe for the version
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: disksweep-${{ github.sha }}
+          path: |
+            dist/disksweep.exe
+            dist/disksweep-linux-amd64
+          if-no-files-found: error
