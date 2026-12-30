@@ -123,7 +123,7 @@ func Patterns(roots []*scan.Node, claimed []string, p *protect.Protector, now ti
 			// that candidate may keep files (HuggingFace token) this one would delete.
 			pt := patternOf(n, now)
 			if pt.label != "" && !pt.active && !v.Protected() && !holds(path, claimed) {
-				it := FolderItem(n, p)
+				it := FolderItem(n, p, claimed, now)
 				it.Section, it.Safety, it.Title, it.Note = Smart, Redownload, pt.label+": "+path, pt.note
 				flagNotes(&it, n, pt.cache)
 				out = append(out, it)
@@ -166,12 +166,30 @@ func flagNotes(it *Item, n *scan.Node, cache bool) {
 
 const virtualReason = "mục tổng hợp, không phải thư mục thật trên ổ"
 
-// FolderItem is the item of one folder of the tree.
-func FolderItem(n *scan.Node, p *protect.Protector) Item {
+// folderLabel is how safe deleting folder n at path is and why, from its name and
+// surroundings. Even an active node_modules/venv is labelled, with the project's
+// real state so the note never claims it is stale. A folder holding one of
+// claimed keeps the plain label: that candidate may keep files this one would delete.
+func folderLabel(n *scan.Node, path string, claimed []string, now time.Time) (Safety, string) {
+	it := Item{Safety: DataLoss}
+	cache := false
+	if n.Parent != nil {
+		if pt := patternOf(n, now); pt.label != "" && !holds(path, claimed) {
+			it.Safety, it.Note, cache = Redownload, pt.label+"; "+pt.note, pt.cache
+		}
+	}
+	flagNotes(&it, n, cache)
+	return it.Safety, it.Note
+}
+
+// FolderItem is the item of one folder of the tree, labelled like the tree does;
+// claimed are the current candidates' paths. Whether it may be deleted is decided
+// by p alone.
+func FolderItem(n *scan.Node, p *protect.Protector, claimed []string, now time.Time) Item {
 	path := n.Path()
-	it := Item{ID: "dir:" + path, Title: path, Section: Big, Paths: []string{path}, Size: n.Size, Safety: DataLoss,
+	it := Item{ID: "dir:" + path, Title: path, Section: Big, Paths: []string{path}, Size: n.Size,
 		Order: OrderFiles, Action: Action{Kind: ActDelete}}
-	flagNotes(&it, n, false)
+	it.Safety, it.Note = folderLabel(n, path, claimed, now)
 	if n.Flags&scan.Virtual != 0 {
 		it.Protected, it.Note = virtualReason, virtualReason
 	} else if v := p.Check(path); v.Protected() {
@@ -181,7 +199,7 @@ func FolderItem(n *scan.Node, p *protect.Protector) Item {
 }
 
 // BigItems lists the biggest folders not already covered by a smart item.
-func BigItems(roots []*scan.Node, minSize int64, top int, claimed []string, p *protect.Protector) []Item {
+func BigItems(roots []*scan.Node, minSize int64, top int, claimed []string, p *protect.Protector, now time.Time) []Item {
 	descend := func(path string) bool { return p.Check(path).Kind == protect.Container }
 	var out []Item
 	for _, n := range scan.BigFolders(roots, minSize, 0, descend) {
@@ -189,7 +207,7 @@ func BigItems(roots []*scan.Node, minSize int64, top int, claimed []string, p *p
 			break
 		}
 		if !Within(n.Path(), claimed) {
-			out = append(out, FolderItem(n, p))
+			out = append(out, FolderItem(n, p, claimed, now))
 		}
 	}
 	return out
@@ -218,18 +236,8 @@ func TreeLabel(n *scan.Node, path string, known map[string]Item, p *protect.Prot
 	if it, ok := known[path]; ok {
 		return it.Safety, it.Note, it.Protected
 	}
-	if n.Parent != nil {
-		// In the tree even an active node_modules/venv is labelled, with the
-		// project's real state so the note never claims it is stale.
-		if pt := patternOf(n, now); pt.label != "" && !holds(path, keys(known)) {
-			it := Item{Safety: Redownload, Note: pt.label + "; " + pt.note}
-			flagNotes(&it, n, pt.cache)
-			return it.Safety, it.Note, ""
-		}
-	}
-	it := Item{Safety: DataLoss}
-	flagNotes(&it, n, false)
-	return it.Safety, it.Note, ""
+	safety, note = folderLabel(n, path, keys(known), now)
+	return safety, note, ""
 }
 
 func keys(m map[string]Item) []string {

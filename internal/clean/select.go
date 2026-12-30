@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"disksweep/internal/detect"
 	"disksweep/internal/scan"
@@ -76,7 +77,8 @@ func Resolve(env *detect.Env, ids []string, candidates []detect.Item) ([]detect.
 					errs = append(errs, fmt.Errorf("%s: %w", id, err))
 					continue
 				}
-				it = detect.FolderItem(node, env.Protect)
+				// A fresh root has no parent to tell a pattern by: labelled as plain data.
+				it = detect.FolderItem(node, env.Protect, nil, time.Now())
 				it.ID = id
 				ok = true
 			}
