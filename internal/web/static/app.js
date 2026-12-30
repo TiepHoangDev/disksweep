@@ -213,8 +213,8 @@ const open = guard(async (path, value) => {
 });
 
 /**
- * Rows of the single tree view. With the "Chỉ hiện Dọn thông minh" switch on, the rows are the smart items (grouped)
- * instead of the folders, in the same columns: one screen instead of two tabs (user feedback 2026-12-30).
+ * Rows of the single tree view. With the "Chỉ hiện Dọn thông minh" switch on, the tree keeps only the smart items and
+ * the folders leading to them, in the same columns: one screen instead of two tabs (user feedback 2026-12-30).
  * Row: {r, depth, key, parentKey, exp (can open), isOpen, setOpen(v), tick()}.
  */
 function treeRows() {
@@ -254,70 +254,105 @@ function folderRows() {
 
 let smartOnly = false; // the "Chỉ hiện Dọn thông minh" switch
 let smartById = new Map(); // id -> smart item, for the mark in the folder tree
-const openGroups = new Set(); // expanded groups
+const closedSmart = new Set(); // folders collapsed in the filtered tree (all open by default)
 
-// Pattern folders are titled "<kind>: <path>" (detect.Patterns); their kind is the group.
+// Pattern folders are titled "<kind>: <path>" (detect.Patterns).
 const groupOf = (it) => (it.id.startsWith("dir:") && it.title.includes(": ") ? it.title.slice(0, it.title.indexOf(": ")) : "");
+const sep = () => (windows() ? "\\" : "/");
+const canTick = (it) => !it.protected && !coveredBy(it.id, pathOf(it.id));
 
-function smartRow(it, name, depth, parentKey, groupNote) {
-  const note = [it.needsAdmin ? "(cần quyền admin)" : "", it.note === groupNote ? "" : it.note].filter(Boolean).join(" ");
+// "C:\a\b" -> ["C:\", "a", "b"], "/a/b" -> ["/", "a", "b"].
+function splitPath(p) {
+  const parts = p.split(/[\\/]+/).filter(Boolean);
+  if (/^[A-Za-z]:$/.test(parts[0] || "")) parts[0] += "\\";
+  else parts.unshift("/");
+  return parts;
+}
+
+function smartRow(it, name, depth, parentKey) {
+  const note = [it.needsAdmin ? "(cần quyền admin)" : "", it.note].filter(Boolean).join(" ");
   // Pattern folders share their ID with the tree, the others have no path.
   return { r: { type: "smart", id: it.id, name, size: it.size, safety: it.safety, note, protected: it.protected,
     path: pathOf(it.id), commands: it.commands }, depth, key: "smart|" + it.id, parentKey, tick: () => toggle(it.id, it.size) };
 }
 
-/**
- * Group of same-kind folders (Python venv, node_modules...) with one checkbox for all of them.
- * Why: dozens of venvs/caches made the list long (user feedback 2026-12-30); the group shows the total at once.
- * Flow: open it to see the members; ticking it ticks every member that can be ticked, or unticks all when all are.
- */
-function groupRow(label, members) {
-  const free = members.filter((it) => !it.protected && !coveredBy(it.id, pathOf(it.id)));
-  const on = free.filter((it) => picked.has(it.id)).length;
-  const notes = new Set(members.map((it) => it.note || ""));
-  const safeties = new Set(members.map((it) => it.safety));
-  const common = notes.size === 1 ? [...notes][0] : undefined;
-  return {
-    r: { type: "group", name: label, count: members.length, size: members.reduce((n, it) => n + it.size, 0),
-      safety: safeties.size === 1 ? [...safeties][0] : "nhiều mức", note: common, free: free.length, on },
-    depth: 0, key: "group|" + label, parentKey: "", common, exp: true, isOpen: openGroups.has(label),
-    setOpen: (v) => {
-      if (v) openGroups.add(label);
-      else openGroups.delete(label);
-      renderTree();
-    },
-    tick: free.length ? () => {
-      const all = on === free.length;
-      for (const it of free) {
-        if (all) picked.delete(it.id);
-        else picked.set(it.id, { size: it.size, path: pathOf(it.id) });
-      }
-      renderAll();
-    } : null,
-  };
+function tickMany(items, off) {
+  for (const it of items) {
+    if (off) picked.delete(it.id);
+    else picked.set(it.id, { size: it.size, path: pathOf(it.id) });
+  }
+  renderAll();
 }
 
+/**
+ * Folder tree filtered to the smart items: drives at the root, then only the folders leading to an item.
+ * Why: with the switch on the user wants the same tree, showing the cleanable leaves and their parents
+ * (feedback 2026-12-30). Built from the items' paths, so no folder has to be loaded from the server.
+ * Flow: place each item under the parent of its first path -> items without a path go to "Khác" -> folders with a
+ * single sub-folder collapse into one row (a\b\c) -> children sorted by cleanable size.
+ * A folder row's checkbox ticks the items below it, never the folder itself.
+ */
 function smartRows() {
-  const groups = new Map();
+  const roots = new Map();
+  const other = { name: "Khác (lệnh, không theo thư mục)", path: "", kids: new Map(), items: [] };
   for (const it of lists.smart) {
-    const g = groupOf(it);
-    if (g) groups.set(g, [...(groups.get(g) || []), it]);
-  }
-  // A group takes the place of its first (largest) member; a kind with one folder stays a plain row.
-  const rows = [];
-  const drawn = new Set();
-  for (const it of lists.smart) {
-    const g = groupOf(it);
-    if (!g || groups.get(g).length < 2) {
-      rows.push(smartRow(it, it.title, 0, ""));
+    if (!it.paths?.length) {
+      other.items.push(it);
       continue;
     }
-    if (drawn.has(g)) continue;
-    drawn.add(g);
-    const head = groupRow(g, groups.get(g));
-    rows.push(head);
-    if (head.isOpen) for (const m of groups.get(g)) rows.push(smartRow(m, m.title.slice(g.length + 2), 1, head.key, head.common));
+    let level = roots, n = null, path = "";
+    for (const seg of splitPath(it.paths[0]).slice(0, -1)) {
+      path = path ? childPath(path, seg) : seg;
+      if (!level.has(norm(seg))) level.set(norm(seg), { name: seg, path, kids: new Map(), items: [] });
+      n = level.get(norm(seg));
+      level = n.kids;
+    }
+    (n || other).items.push(it);
   }
+  const leaves = (n) => [...n.items, ...[...n.kids.values()].flatMap(leaves)];
+  const total = (items) => items.reduce((s, it) => s + it.size, 0);
+  const leafName = (it) => {
+    const g = groupOf(it);
+    return g ? splitPath(it.paths[0]).pop() + " (" + g + ")" : it.title;
+  };
+  const rows = [];
+  const branch = (node, depth, parentKey) => {
+    let n = node, name = node.name;
+    if (depth > 0) {
+      while (n.kids.size === 1 && !n.items.length) {
+        n = [...n.kids.values()][0];
+        name += sep() + n.name;
+      }
+    }
+    const all = leaves(n);
+    const free = all.filter(canTick);
+    const on = free.filter((it) => picked.has(it.id)).length;
+    const key = "smart|" + (n.path || "other");
+    const isOpen = !closedSmart.has(key);
+    rows.push({
+      r: { type: "branch", name, path: n.path, size: total(all), note: `${all.length} mục dọn được`, free: free.length, on },
+      depth, key, parentKey, exp: true, isOpen,
+      setOpen: (v) => {
+        if (v) closedSmart.delete(key);
+        else closedSmart.add(key);
+        renderTree();
+      },
+      tick: free.length ? () => tickMany(free, on === free.length) : null,
+    });
+    if (!isOpen) return;
+    const kids = [...[...n.kids.values()].map((c) => ({ c, size: total(leaves(c)) })), ...n.items.map((it) => ({ it, size: it.size }))];
+    kids.sort((a, b) => b.size - a.size);
+    for (const k of kids) {
+      if (k.c) branch(k.c, depth + 1, key);
+      else rows.push(smartRow(k.it, leafName(k.it), depth + 1, key));
+    }
+  };
+  const order = (n) => {
+    const i = state.drives.findIndex((d) => norm(d.root).replace(/[\\/]+$/, "") === norm(n.name).replace(/[\\/]+$/, ""));
+    return i < 0 ? 999 : i;
+  };
+  for (const n of [...roots.values()].sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name))) branch(n, 0, "");
+  if (other.items.length) branch(other, 0, "");
   const note = state.scanning ? "Đang dò và quét, danh sách còn cập nhật..." : rows.length ? "" : "Không có mục nào đáng dọn.";
   if (note) rows.push({ r: { type: "note", name: note }, depth: 0, key: "smart|note", parentKey: "" });
   return rows;
@@ -337,7 +372,9 @@ function groupBox(v) {
 
 function treeRow(v) {
   const { r, depth, key } = v;
-  const row = el("div", "row" + (key === focused ? " focus" : ""));
+  const smart = !smartOnly && r.id && smartById.get(r.id);
+  // Cleanable rows get their own tint (and the broom icon) in both views.
+  const row = el("div", "row" + (key === focused ? " focus" : "") + (smart || r.type === "smart" ? " cleanable" : ""));
   row.dataset.key = key;
   const arrow = el("span", "toggle");
   if (v.exp) {
@@ -350,23 +387,20 @@ function treeRow(v) {
       v.setOpen(!v.isOpen);
     });
   }
-  const smart = !smartOnly && r.id && smartById.get(r.id);
   let mark = null;
   if (smart) {
     // Folders the smart list also offers get a mark, so they stand out among the ones that lose data.
     mark = el("span", "mark " + (safetyClass[smart.safety] || ""), icon("broom"));
     mark.title = "Có trong Dọn thông minh: " + smart.title + " (" + smart.safety + ")";
   }
-  const kind = { dir: "folder", partial: "folder", group: "folder", file: "file", smart: "broom" }[r.type];
-  const text = r.type === "group"
-    ? el("span", "", el("b", "", r.name), el("span", "muted", ` (${r.count} mục)`))
-    : el("span", r.type === "other" || r.type === "note" ? "muted" : "", r.name);
+  const kind = { dir: "folder", partial: "folder", branch: "folder", file: "file", smart: "broom" }[r.type];
+  const text = el("span", r.type === "other" || r.type === "note" ? "muted" : "", r.name);
   const name = el("span", "name", arrow, kind ? icon(kind) : null, text, mark);
   name.style.paddingLeft = depth * 18 + "px";
   name.title = r.commands?.length ? r.commands.join("\n") : r.path || r.name;
 
   let box = el("span");
-  if (r.type === "group") box = groupBox(v);
+  if (r.type === "branch") box = groupBox(v);
   else if (r.id && v.tick) box = checkbox(r.id, r.size, r.protected, r.path);
   const note = r.type === "note";
   let pct = el("span");

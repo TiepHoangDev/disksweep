@@ -1,5 +1,5 @@
-:root { --line: #d9dde3; --muted: #67707d; --blue: #1a73d9; --red: #c62828; --amber: #e3a008; --amber-text: #8a6100;
-  --green: #2e9d4a; --bg: #f4f6f8; }
+:root { --line: #d9dde3; --muted: #67707d; --blue: #0078d4; --red: #c62828; --amber: #e3a008; --amber-text: #8a6100;
+  --bg: #f4f6f8; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; font: 14px/1.4 "Segoe UI", system-ui, sans-serif; background: var(--bg); color: #1d232b; padding-bottom: 64px; }
@@ -23,10 +23,9 @@ button.danger { background: var(--red); border-color: var(--red); color: #fff; }
 .meter { height: 10px; background: #e6e9ed; border-radius: 3px; overflow: hidden; margin: 6px 0; }
 .meter i { display: block; height: 100%; background: var(--blue); }
 /* Drive meters by free share, tree shares by size of the parent: yellow/red warn. */
-.meter.good i { background: var(--green); }
+.meter.good i { background: var(--blue); }
 .meter.warn i, .pct.warn .meter i { background: var(--amber); }
 .meter.bad i, .pct.bad .meter i { background: var(--red); }
-.free.good { color: #2e7d32; }
 .free.warn, .pct.warn { color: var(--amber-text); }
 .free.bad, .pct.bad { color: var(--red); }
 .pct.bad { font-weight: 600; }
@@ -45,6 +44,7 @@ main { margin-top: 8px; background: #fff; border-top: 1px solid var(--line); pad
 .row > * { overflow: hidden; text-overflow: ellipsis; }
 .row.head { font-weight: 600; color: var(--muted); font-size: 12px; }
 #tree:focus { outline: none; }
+#tree .row.cleanable .name { color: var(--blue); font-weight: 500; }
 #tree .row:hover { background: #f0f6fd; }
 #tree .row.focus { background: #e1eefc; }
 #tree:focus .row.focus { box-shadow: inset 0 0 0 1px var(--blue); }
