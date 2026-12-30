@@ -25,6 +25,7 @@ type Env struct {
 	Distros  []sys.Distro
 	UserID   string
 	Elevated bool
+	Scanned  *Scanned // nil without a folder walk
 }
 
 // Detector finds candidates of one kind.
@@ -49,7 +50,8 @@ func (e *Env) Detectors() []Detector {
 }
 
 // RunDetectors runs them in parallel. A failing detector is reported, never fatal.
-func RunDetectors(ctx context.Context, rep *report.Report, dets []Detector) []Item {
+// onDone (may be nil) receives the items of each detector as it finishes.
+func RunDetectors(ctx context.Context, rep *report.Report, dets []Detector, onDone func([]Item)) []Item {
 	type res struct {
 		items []Item
 		err   error
@@ -82,6 +84,9 @@ func RunDetectors(ctx context.Context, rep *report.Report, dets []Detector) []It
 			}
 			out[i] = r.items
 			rep.Detector(d.Name, time.Since(start), len(r.items), r.err)
+			if onDone != nil {
+				onDone(r.items)
+			}
 		}()
 	}
 	wg.Wait()
@@ -94,6 +99,11 @@ func RunDetectors(ctx context.Context, rep *report.Report, dets []Detector) []It
 
 // sizeOf walks path and returns its size; unreadable parts are logged.
 func (e *Env) sizeOf(ctx context.Context, path string) (int64, scan.Flags, error) {
+	if e.Scanned != nil {
+		if size, flags, ok := e.Scanned.Size(ctx, path); ok {
+			return size, flags, nil
+		}
+	}
 	w := &scan.Walker{OnPanic: e.Report.Panic}
 	n, err := w.Scan(ctx, path)
 	if n == nil {

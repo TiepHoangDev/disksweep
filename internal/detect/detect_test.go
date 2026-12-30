@@ -1,8 +1,10 @@
 package detect
 
 import (
+	"context"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -80,5 +82,22 @@ func TestHolds(t *testing.T) {
 	}
 	if holds("/c/huggingface-old", claimed) || holds("/c/huggingface/datasets", claimed) {
 		t.Error("siblings are not holders")
+	}
+}
+
+func TestScannedSize(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "r")
+	tree := &scan.Node{Name: root}
+	tree.Children = []*scan.Node{{Name: "cache", Parent: tree, Size: 42}}
+	s := NewScanned([]string{root}, &sync.Mutex{})
+	s.Set(0, tree)
+	s.Close() // must not replace the tree
+	if n, _, ok := s.Size(context.Background(), filepath.Join(root, "cache")); !ok || n != 42 {
+		t.Fatal(n, ok)
+	}
+	for _, p := range []string{filepath.Join(root, "missing"), root + "-other"} {
+		if _, _, ok := s.Size(context.Background(), p); ok {
+			t.Error("covered:", p)
+		}
 	}
 }

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>disksweep - dọn ổ đĩa</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <h1>disksweep</h1>
+    <span id="status">Đang kết nối...</span>
+    <span class="grow"></span>
+    <button id="rescan">Quét lại</button>
+    <button id="report">Mở thư mục báo cáo</button>
+    <button id="quit">Thoát</button>
+  </header>
+  <div id="error" class="banner" hidden></div>
+  <section id="drives"></section>
+  <nav>
+    <button class="tab active" data-tab="tree">Cây thư mục</button>
+    <button class="tab" data-tab="smart">Dọn thông minh <span id="smartCount"></span></button>
+  </nav>
+  <main>
+    <div id="tab-tree">
+      <p class="hint">Phím: ↑↓ di chuyển, → mở, ← thu, phím cách để tick.</p>
+      <div class="row head">
+        <span></span><span>Tên</span><span class="num">Dung lượng</span><span>% thư mục cha</span>
+        <span class="num">Số tệp</span><span>Ngày sửa</span><span>Mức an toàn</span>
+      </div>
+      <div id="tree" tabindex="0" role="tree" aria-label="Cây thư mục"></div>
+    </div>
+    <div id="tab-smart" hidden><div id="smart"></div></div>
+  </main>
+  <footer>
+    <span id="picked">Chưa chọn mục nào</span>
+    <span class="grow"></span>
+    <button id="clear">Bỏ chọn hết</button>
+    <button id="delete" class="danger" disabled>Xoá đã chọn</button>
+  </footer>
+  <div id="modal" class="overlay" hidden>
+    <div class="dialog" role="dialog" aria-modal="true">
+      <h2 id="modalTitle"></h2>
+      <div id="modalBody"></div>
+      <div id="modalButtons" class="buttons"></div>
+    </div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

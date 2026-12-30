@@ -23,7 +23,7 @@ import (
 	"disksweep/internal/protect"
 	"disksweep/internal/report"
 	"disksweep/internal/sys"
-	"disksweep/internal/ui"
+	"disksweep/internal/web"
 )
 
 // Set by build.sh through -ldflags.
@@ -58,12 +58,13 @@ func (s *size) Set(v string) error {
 }
 
 type options struct {
-	dryRun, noScan, list, json, yes bool
-	top                             int
-	minSize                         size
-	reportDir                       string
-	ids                             idList
-	paths                           []string
+	dryRun, noScan, list, json, yes, noOpen bool
+	addr                                    string
+	top                                     int
+	minSize                                 size
+	reportDir                               string
+	ids                                     idList
+	paths                                   []string
 }
 
 func parse(args []string, errOut io.Writer) (options, error) {
@@ -79,6 +80,8 @@ func parse(args []string, errOut io.Writer) (options, error) {
 	fs.BoolVar(&o.json, "json", false, "cùng --list: in JSON")
 	fs.Var(&o.ids, "select", "ID các mục cần dọn, cách nhau bằng dấu phẩy")
 	fs.BoolVar(&o.yes, "yes", false, "cùng --select: xác nhận xoá, không hỏi")
+	fs.StringVar(&o.addr, "addr", "127.0.0.1:0", "địa chỉ giao diện web (chỉ loopback; cổng 0: tự chọn)")
+	fs.BoolVar(&o.noOpen, "no-open", false, "không tự mở trình duyệt, chỉ in địa chỉ")
 	fs.Usage = func() {
 		fmt.Fprintln(errOut, "Cách dùng: disksweep [đường dẫn...] [tuỳ chọn]")
 		fs.PrintDefaults()
@@ -126,6 +129,7 @@ func newReport(dir string, meta report.Meta) (*report.Report, string, error) {
 }
 
 func run(args []string, stdout, stderr io.Writer) (code int) {
+	consoleErr := sys.UTF8Console()
 	o, perr := parse(args, stderr)
 	if errors.Is(perr, flag.ErrHelp) {
 		return 0
@@ -134,6 +138,9 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	if err != nil {
 		fmt.Fprintln(stderr, "Không tạo được báo cáo:", err)
 		return 1
+	}
+	if consoleErr != nil {
+		rep.Info("không đổi được bảng mã cửa sổ dòng lệnh (bình thường khi không có cửa sổ)", "error", consoleErr)
 	}
 	var drives []string
 	defer func() {
@@ -245,9 +252,14 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		}
 		return 0
 	}
-	stop() // the interface reads ctrl+c itself
-	if err := ui.Run(context.Background(), env, opts, o.dryRun); err != nil {
-		return fail(1, "Lỗi", err)
+	sv, err := web.New(ctx, web.Config{Env: env, Opts: opts, DryRun: o.dryRun, Addr: o.addr, NoOpen: o.noOpen})
+	if err != nil {
+		return fail(1, "Không mở được giao diện", err)
+	}
+	// The URL carries the token: printed here only, never written to the report.
+	fmt.Fprintf(stdout, "Giao diện: %s\nGiữ cửa sổ này mở; bấm Thoát trên trang hoặc Ctrl+C để dừng.\n", sv.URL())
+	if err := sv.Serve(); err != nil {
+		return fail(1, "Lỗi giao diện", err)
 	}
 	return 0
 }

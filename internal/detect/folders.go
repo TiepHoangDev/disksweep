@@ -167,6 +167,47 @@ func BigItems(roots []*scan.Node, minSize int64, top int, claimed []string, p *p
 	return out
 }
 
+// FileItem is the item of one big file of the tree.
+func FileItem(path string, size int64, p *protect.Protector) Item {
+	it := Item{ID: "file:" + path, Title: path, Section: Big, Paths: []string{path}, Size: size, Safety: DataLoss,
+		Order: OrderFiles, Action: Action{Kind: ActDelete}}
+	if v := p.CheckEntry(path); v.Protected() {
+		it.Protected, it.Note = v.Reason, v.Reason
+	}
+	return it
+}
+
+// TreeLabel describes a folder shown in the tree: how safe deleting it is, why,
+// and why it may not be deleted. known are the current candidates by path.
+func TreeLabel(n *scan.Node, path string, known map[string]Item, p *protect.Protector) (safety Safety, note, protected string) {
+	safety = DataLoss
+	if v := p.CheckEntry(path); v.Protected() {
+		return safety, "", v.Reason
+	}
+	if it, ok := known[path]; ok {
+		return it.Safety, it.Note, it.Protected
+	}
+	if n.Parent != nil {
+		// Far future: in the tree even a fresh node_modules is labelled.
+		if label, why := patternOf(n, time.Now().AddDate(100, 0, 0)); label != "" && !holds(path, keys(known)) {
+			it := Item{Safety: Redownload, Note: label + "; " + why}
+			flagNotes(&it, n)
+			return it.Safety, it.Note, ""
+		}
+	}
+	it := Item{Safety: DataLoss}
+	flagNotes(&it, n)
+	return it.Safety, it.Note, ""
+}
+
+func keys(m map[string]Item) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
 // SortBySize orders items, biggest first.
 func SortBySize(items []Item) {
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Size > items[j].Size })
