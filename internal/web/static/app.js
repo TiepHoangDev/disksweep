@@ -696,6 +696,7 @@ $("clear").addEventListener("click", () => {
 $("delete").addEventListener("click", confirmDelete);
 $("smartOnly").addEventListener("change", (e) => {
   smartOnly = e.target.checked;
+  document.querySelector("main").classList.toggle("smart", smartOnly);
   focused = null;
   renderTree();
 });
